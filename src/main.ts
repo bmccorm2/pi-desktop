@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderClosed, FolderOpen, Plus, SquarePen, Star, createElement } from "lucide";
-import { openSession } from "./chat";
+import { openSession, sessionStates } from "./chat";
 import { el } from "./dom";
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number }
@@ -66,7 +66,8 @@ function render(snap: Snapshot) {
         const row = el("div", "session");
         row.title = s.title;
         row.dataset.id = s.id;
-        row.append(el("span", "session-title", s.title), el("span", "session-age", ago(s.modified)));
+        row.dataset.file = s.file;
+        row.append(el("span", "status"), el("span", "session-title", s.title), el("span", "session-age", ago(s.modified)));
         row.onclick = () => openSession(s.cwd, s.file, s.title).catch(showError);
         box.append(row);
       }
@@ -74,7 +75,19 @@ function render(snap: Snapshot) {
       return box;
     }),
   );
+  applyStates();
 }
+
+// Mirror open tabs' state onto their sidebar rows.
+function applyStates() {
+  const states = sessionStates();
+  foldersEl.querySelectorAll<HTMLElement>(".session[data-file]").forEach((row) => {
+    const s = states.get(row.dataset.file!);
+    if (s) row.dataset.state = s;
+    else delete row.dataset.state;
+  });
+}
+document.addEventListener("tab-state", applyStates);
 
 function showError(e: unknown) {
   console.error(e);

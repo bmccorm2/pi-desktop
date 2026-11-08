@@ -23,7 +23,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 - [ ] Resuming a session from the recent list
 - [ ] Archiving a folder thread (X on hover); a per-folder Archived list restores it. Session files are untouched; archived ids live in `config.json`
 - [ ] A tab per running session with prompt input and streamed output
-- [ ] A per-session status animation for running, idle, and needs-input states
+- [x] A per-session status animation for running, idle, and needs-input states
 - [ ] A Dock icon badge while any session is running or needs input (no bouncing)
 - [ ] A toast notification when a session finishes or needs input; clicking it focuses that tab
 - [ ] Settings dialog (gear, bottom-left) with a Notifications group: Allow toast notifications and Badge Dock icon when done (localStorage); the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
@@ -58,7 +58,8 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - `src/chat.ts`: `openSession(cwd, file?)` spawns a tab (or focuses the one already open for `file`), loads history with `get_messages`, then renders `rpc` events live. Sidebar: click a recent session to resume, pen icon for a new session
   - No send button: Enter sends (steers while running), Shift+Enter is a newline, Esc stops a run (`abort`)
   - Dialog `extension_ui_request`s render inline (select/confirm/input/editor + Cancel); `notify` shows as a note
-- [ ] **5.** Add per-session state and animations
+- [x] **5.** Add per-session state and animations
+  - `ChatTab.state`: needs-input while any dialog is unanswered, else running between `agent_start`/`agent_settled`, else idle. Shown as `data-state` on the tab and its sidebar row (spinner / pulsing amber dot / nothing); `sessionStates()` + the `tab-state` document event keep the sidebar in sync
 - [ ] **6.** Add the Dock badge
 - [ ] **7.** Add toast notifications that focus the tab when clicked
 - [ ] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans

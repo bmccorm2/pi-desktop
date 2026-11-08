@@ -65,10 +65,26 @@ function clip(s: string) {
 
 interface Block { el: HTMLElement; text: string }
 
+export type State = "idle" | "running" | "needs-input";
+const STATE_LABEL: Record<State, string> = { idle: "Idle", running: "Running", "needs-input": "Needs input" };
+
+// Fired on document whenever any tab's state (or file) changes; see sessionStates().
+function stateChanged() {
+  document.dispatchEvent(new Event("tab-state"));
+}
+
+/** Live state of each open tab, keyed by session file. */
+export function sessionStates() {
+  const m = new Map<string, State>();
+  for (const t of tabs.values()) if (t.file) m.set(t.file, t.state);
+  return m;
+}
+
 class ChatTab {
   file?: string;
   running = false;
   exited = false;
+  dialogs = new Set<string>(); // unanswered dialog request ids
   follow = true; // auto-scroll while the user is at the bottom
   stderr: string[] = [];
   cur?: HTMLElement; // streaming assistant message
@@ -77,6 +93,7 @@ class ChatTab {
 
   btn = el("div", "tab");
   label = el("span", "tab-label");
+  status = el("span", "status");
   pane = el("div", "pane");
   log = el("div", "log");
   inner = el("div", "log-inner");
@@ -91,7 +108,8 @@ class ChatTab {
       ev.stopPropagation();
       this.close();
     };
-    this.btn.append(this.label, close);
+    this.btn.append(this.status, this.label, close);
+    this.updateState();
     this.btn.onclick = () => activate(this);
 
     this.log.append(this.inner);
@@ -126,9 +144,21 @@ class ChatTab {
     this.inner.append(el("div", `note ${kind}`, text));
   }
 
+  get state(): State {
+    return this.dialogs.size ? "needs-input" : this.running ? "running" : "idle";
+  }
+
+  updateState() {
+    const s = this.state;
+    if (this.btn.dataset.state === s) return;
+    this.btn.dataset.state = s;
+    this.status.title = STATE_LABEL[s];
+    stateChanged();
+  }
+
   setRunning(r: boolean) {
     this.running = r;
-    this.btn.classList.toggle("running", r);
+    this.updateState();
   }
 
   async send() {
@@ -152,6 +182,7 @@ class ChatTab {
   close() {
     invoke("rpc_kill", { tab: this.id }).catch(console.error);
     tabs.delete(this.id);
+    stateChanged();
     this.btn.remove();
     this.pane.remove();
     if (active === this) activate([...tabs.values()].pop());
@@ -289,7 +320,13 @@ class ChatTab {
     const box = el("div", "dialog");
     box.append(el("div", "dialog-title", req.title ?? ""));
     if (req.message) box.append(el("div", "dialog-msg", req.message));
-    const done = (summary: string) => box.replaceChildren(el("div", "note", `${req.title ?? "Dialog"} → ${summary}`));
+    this.dialogs.add(req.id);
+    this.updateState();
+    const done = (summary: string) => {
+      box.replaceChildren(el("div", "note", `${req.title ?? "Dialog"} → ${summary}`));
+      this.dialogs.delete(req.id);
+      this.updateState();
+    };
     const reply = (r: Msg, summary: string) => {
       this.rpc({ type: "extension_ui_response", id: req.id, ...r }).catch((e) => this.note(String(e), "error"));
       done(summary);
@@ -379,6 +416,7 @@ class ChatTab {
   onExit(code: number | null) {
     this.exited = true;
     this.input.disabled = true;
+    this.dialogs.clear();
     this.setRunning(false);
     this.note(`pi exited${code == null ? "" : ` (code ${code})`}`, code ? "error" : "info");
     if (code && this.stderr.length) this.inner.append(el("pre", "tool-out", this.stderr.join("\n")));
@@ -417,6 +455,7 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
     const { messages } = await tab.rpc({ type: "get_messages" });
     messages.forEach((m: Msg) => tab.renderMessage(m));
     tab.file ??= (await tab.rpc({ type: "get_state" })).sessionFile;
+    stateChanged();
   } catch (e) {
     tab.note(String(e), "error");
   }
