@@ -52,8 +52,13 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Settings dialog (gear, bottom-left) with a Notifications group; Badge Dock icon when done (localStorage): the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
   - `src/badge.ts`: the badge counts tabs that finished while unfocused (on by default); `src/settings.ts` holds `settings` (localStorage `settings`, `settings-changed` document event) and the dialog
 - [ ] **7.** Add toast notifications when a session finishes or needs input; clicking one focuses that tab
-  - Settings → Notifications: Allow toast notifications (localStorage)
-- [ ] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
+  - Settings → Notifications: Allow toast notifications (localStorage, on by default)
+  - `src/toast.ts`: window unfocused → native notification (`notify {tab, title, body}` in `src-tauri/src/notify.rs`, `mac-notification-sys` with wait-for-click on a thread; a click focuses the window and emits `notification-click {tab}`); window focused but another tab active → in-app toast bottom-right (6s, click focuses the tab)
+  - Dev builds send as Terminal (unbundled binary has no bundle id), so a click there also activates Terminal
+  - **Blocked**: native notifications never show from the app (in-app toasts untested). The same crate works from a standalone binary on macOS 27. Logs show `set_application` succeeds and then `send()` blocks forever, which suggests the delivery callback never fires. Suspect the background-thread wait path inside the Tauri/NSApp run loop. Next: try sending `asynchronous(true)` on the main thread (`run_on_main_thread`); if that works, track clicks another way
+- [x] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
+  - `src/styles.css` `:root` vars: bg `#1f2227`, panel `#282b32`, border `#393d47`, text `#ffffff`/`#9c9ea3`, accent/warn Tangerine `#f06c00`, running spinner Iris `#00b9e4`, error `#eb9e9b`/`#d63d36`
+  - Open Sans bundled via `@fontsource-variable/open-sans` (`@import` in `styles.css`; no network)
 - [ ] **9.** Support pi slash commands in the prompt box (`/model`, `/thinking`, `/new`, `/name`, `/session`, `/compact`, `/clone`, `/copy`, `/export`, `/quit`), mapped to their RPC commands; extension/template/skill commands pass through as prompts; TUI-only ones (`/tree`, `/fork`, `/settings`, ...) show a note
   - Shift+Tab in the prompt cycles the thinking level; Cmd+L opens the model picker
   - Settings lists the keyboard shortcuts (m4 and this one) and lets each be rebound, with Restore defaults

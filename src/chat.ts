@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
+import { Check, Copy, createElement } from "lucide";
 import { marked } from "marked";
 import { el } from "./dom";
 
@@ -30,6 +31,12 @@ function flushMd() {
   const touched = new Set<ChatTab>();
   for (const [div, [text, tab]] of dirty) {
     div.innerHTML = DOMPurify.sanitize(marked.parse(text, { async: false }), { FORBID_TAGS: ["img"] });
+    // Wrap code blocks so the copy button stays put when the code scrolls sideways.
+    div.querySelectorAll("pre").forEach((pre) => {
+      const wrap = el("div", "code-block");
+      pre.replaceWith(wrap);
+      wrap.append(pre, copyBtn(pre.textContent ?? "", "Copy code"));
+    });
     touched.add(tab);
   }
   dirty.clear();
@@ -69,6 +76,38 @@ interface Block { el: HTMLElement; text: string }
 interface Image { data: string; mimeType: string }
 
 const dataUrl = (im: Image) => `data:${im.mimeType};base64,${im.data}`;
+// Brief "Copied" toast in the top-right corner.
+let copyToast: HTMLElement | undefined;
+let copyTimer = 0;
+function copy(text: string) {
+  return navigator.clipboard.writeText(text).then(() => {
+    copyToast ??= document.body.appendChild(el("div", "copy-toast", "Copied to clipboard"));
+    copyToast.hidden = false;
+    clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => (copyToast!.hidden = true), 1500);
+  });
+}
+
+function copyBtn(text: string, title = "Copy prompt") {
+  const b = el("button", "icon-btn copy-btn");
+  b.type = "button";
+  b.title = title;
+  b.append(createElement(Copy, { class: "icon" }));
+  b.onclick = () =>
+    copy(text).then(() => {
+      b.replaceChildren(createElement(Check, { class: "icon" }));
+      setTimeout(() => b.replaceChildren(createElement(Copy, { class: "icon" })), 1200);
+    }, console.warn);
+  return b;
+}
+
+// Selecting text in a chat log copies it to the clipboard.
+document.addEventListener("mouseup", (ev) => {
+  if (!(ev.target as Element).closest?.(".log")) return;
+  const text = getSelection()?.toString();
+  if (text) copy(text).catch(console.warn);
+});
+
 function thumb(im: Image) {
   const img = el("img", "thumb");
   img.src = dataUrl(im);
@@ -93,6 +132,17 @@ export function sessionStates() {
 /** Live state of each open tab, keyed by tab id (includes tabs with no file yet). */
 export function tabStates() {
   return new Map([...tabs].map(([id, t]) => [id, t.state]));
+}
+
+/** Title, and whether it is the active tab; undefined once closed. */
+export function tabInfo(id: number) {
+  const t = tabs.get(id);
+  return t && { title: t.label.textContent ?? "", active: t === active };
+}
+
+export function focusTab(id: number) {
+  const t = tabs.get(id);
+  if (t) activate(t);
 }
 
 class ChatTab {
@@ -317,8 +367,8 @@ class ChatTab {
   toolCard(id: string, name: string, args: Msg) {
     let card = this.tools.get(id);
     if (!card) {
-      card = el("div", "tool");
-      const head = el("div", "tool-head");
+      card = el("details", "tool");
+      const head = el("summary", "tool-head");
       head.append(el("span", "tool-name"), el("span", "tool-args"));
       card.append(head, el("pre", "tool-out"));
       this.tools.set(id, card);
@@ -330,12 +380,18 @@ class ChatTab {
     return card;
   }
 
-  toolOutput(id: string, result: Msg, isError = false) {
+  toolOutput(id: string, result: Msg) {
     const card = this.tools.get(id);
     if (!card) return;
     const out = card.querySelector<HTMLElement>(".tool-out")!;
     out.textContent = clip(textOf(result?.content));
-    card.classList.toggle("error", isError);
+  }
+
+  // Final result: border turns green (ok) or red (error).
+  toolDone(id: string, isError = false) {
+    const card = this.tools.get(id);
+    card?.classList.remove("running");
+    card?.classList.add(isError ? "error" : "ok");
   }
 
   block(c: Msg): HTMLElement | undefined {
@@ -366,7 +422,7 @@ class ChatTab {
         const parts: Msg[] = Array.isArray(m.content) ? m.content : [];
         const text = typeof m.content === "string" ? m.content : parts.filter((c) => c.type === "text").map((c) => c.text).join("\n");
         const box = this.addMsg("user");
-        box.textContent = text;
+        box.append(el("div", "user-text", text), copyBtn(text));
         const imgs = parts.filter((c) => c.type === "image" && c.data);
         if (imgs.length) {
           const row = el("div", "attachments");
@@ -385,11 +441,12 @@ class ChatTab {
         this.renderAssistant(this.addMsg("assistant"), m);
         break;
       case "toolResult":
-        this.toolOutput(m.toolCallId, m, m.isError);
+        this.toolOutput(m.toolCallId, m);
+        this.toolDone(m.toolCallId, m.isError);
         break;
       case "bashExecution": {
-        const card = el("div", "tool");
-        const head = el("div", "tool-head");
+        const card = el("details", `tool ${m.exitCode || m.cancelled ? "error" : "ok"}`);
+        const head = el("summary", "tool-head");
         head.append(el("span", "tool-name", "$"), el("span", "tool-args", m.command));
         card.append(head, el("pre", "tool-out", clip(m.output ?? "")));
         this.inner.append(card);
@@ -437,6 +494,7 @@ class ChatTab {
       }
       case "toolcall_start": {
         const card = this.toolCard(e.id, e.toolName, {});
+        card.classList.add("running");
         this.blocks.set(e.contentIndex, { el: card, text: "" });
         box.append(card);
         break;
@@ -519,8 +577,8 @@ class ChatTab {
         this.toolOutput(msg.toolCallId, msg.partialResult);
         break;
       case "tool_execution_end":
-        this.toolOutput(msg.toolCallId, msg.result, msg.isError);
-        this.tools.get(msg.toolCallId)?.classList.remove("running");
+        this.toolOutput(msg.toolCallId, msg.result);
+        this.toolDone(msg.toolCallId, msg.isError);
         break;
       case "auto_retry_start":
         this.note(`Retrying (${msg.attempt}/${msg.maxAttempts}): ${msg.errorMessage}`, "warning");

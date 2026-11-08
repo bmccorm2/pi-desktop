@@ -1,15 +1,22 @@
+@import "@fontsource-variable/open-sans/wght.css";
+
 :root {
   color-scheme: dark;
-  --bg: #16181d;
-  --bg-sidebar: #1c1f26;
-  --bg-elev: #242833;
-  --border: #2e3340;
-  --text: #e6e8ee;
-  --text-dim: #8b92a3;
-  --accent: #6aa9ff;
-  --warn: #f0b429;
+  /* JHI brand, dark: Slate backgrounds, Tangerine accent, Iris blue for running. */
+  --bg: #1f2227;
+  --bg-sidebar: #282b32;
+  --bg-elev: #30333b;
+  --border: #393d47;
+  --text: #ffffff;
+  --text-dim: #9c9ea3;
+  --accent: #f06c00;
+  --warn: #f06c00;
+  --running: #00b9e4;
+  --error: #eb9e9b;
+  --error-border: #d63d36;
+  --ok: #4caf50;
 
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "Open Sans Variable", -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 13px;
   color: var(--text);
   background: var(--bg);
@@ -36,8 +43,31 @@ body {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
+}
+
+/* Drag handle on the sidebar's right edge. */
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  z-index: 5;
+  cursor: col-resize;
+}
+
+.sidebar-resizer:hover,
+body.resizing .sidebar-resizer {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .sidebar-header {
@@ -116,7 +146,7 @@ body {
 
 [data-state="running"] > .status {
   display: inline-block;
-  border: 2px solid var(--accent);
+  border: 2px solid var(--running);
   border-right-color: transparent;
   animation: spin 0.8s linear infinite;
 }
@@ -195,13 +225,25 @@ body {
 }
 
 .msg.user {
-  align-self: flex-end;
-  max-width: 85%;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--bg-elev);
+  position: relative;
+  margin: 6px 0;
+  padding: 10px 40px 10px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.user-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
 }
 
 .msg.assistant {
@@ -231,11 +273,15 @@ body {
   border-radius: 4px;
 }
 
+.code-block {
+  position: relative;
+}
+
 .md pre {
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 8px 10px;
+  padding: 8px 36px 8px 10px;
   overflow-x: auto;
 }
 
@@ -271,7 +317,7 @@ body {
 }
 
 .tool {
-  border: 1px solid var(--border);
+  border: 2px solid var(--border);
   border-radius: 6px;
   background: var(--bg-sidebar);
   overflow: hidden;
@@ -286,6 +332,26 @@ body {
   white-space: nowrap;
 }
 
+/* Collapsed to one line; click the header to show output. */
+.tool-head {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.tool-head::-webkit-details-marker {
+  display: none;
+}
+
+.tool-head::before {
+  content: "▸";
+  color: var(--text-dim);
+}
+
+.tool[open] > .tool-head::before {
+  content: "▾";
+}
+
 .tool-name {
   font-weight: 600;
   color: var(--accent);
@@ -295,8 +361,20 @@ body {
   content: " …";
 }
 
+.tool.running {
+  border-color: var(--running);
+}
+
+.tool.ok {
+  border-color: var(--ok);
+}
+
+.tool.error {
+  border-color: var(--error-border);
+}
+
 .tool.error .tool-name {
-  color: #ff7b72;
+  color: var(--error);
 }
 
 .tool-args {
@@ -329,11 +407,11 @@ body {
 }
 
 .note.warning {
-  color: #e3b341;
+  color: var(--warn);
 }
 
 .note.error {
-  color: #ff7b72;
+  color: var(--error);
 }
 
 .dialog {
@@ -558,25 +636,38 @@ body {
 
 .error {
   padding: 8px 12px;
-  color: #ff7b72;
+  color: var(--error);
 }
 
 .mode-switch {
   display: flex;
-  padding: 2px;
-  border-radius: 6px;
+  flex: 1;
+  gap: 2px;
+  margin-right: 8px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
   background: var(--bg);
 }
 
 .mode-switch button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   font: inherit;
-  font-size: 12px;
+  font-weight: 500;
   color: var(--text-dim);
   background: none;
   border: none;
-  border-radius: 4px;
-  padding: 2px 10px;
+  border-radius: 6px;
+  padding: 5px 10px;
   cursor: pointer;
+}
+
+.mode-switch button:hover {
+  color: var(--text);
 }
 
 .mode-switch button.on {
@@ -673,4 +764,84 @@ dialog.settings::backdrop {
 .setting-hint {
   color: var(--text-dim);
   font-size: 12px;
+}
+
+.settings-group .setting + .setting {
+  margin-top: 10px;
+}
+
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.copy-toast {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 10;
+  padding: 6px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--ok);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 320px;
+  padding: 10px 14px;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+}
+
+.toast-title {
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.toast-body {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  max-width: 360px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.35);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.tooltip.show {
+  opacity: 1;
 }

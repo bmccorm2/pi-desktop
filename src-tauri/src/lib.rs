@@ -1,3 +1,4 @@
+mod notify;
 mod rpc;
 mod sessions;
 mod summary;
@@ -64,6 +65,7 @@ pub fn run() {
             rpc::rpc_spawn,
             rpc::rpc_send,
             rpc::rpc_kill,
+            notify::notify,
             summary::summary_get,
             summary::summary_refresh,
         ])

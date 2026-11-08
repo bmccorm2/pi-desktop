@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArchiveRestore, ChevronDown, ChevronRight, FolderClosed, FolderOpen, Plus, SquarePen, Star, X, createElement } from "lucide";
+import { ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, MessageSquare, Plus, SquarePen, Star, X, createElement } from "lucide";
 import { closeSession, openSession, sessionStates } from "./chat";
 import { el } from "./dom";
 import "./settings";
 import "./badge";
+import "./toast";
+import "./tooltip";
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number }
 interface SessionList { recent: Session[]; archived: Session[] }
@@ -67,7 +69,7 @@ function sessionRows(key: string, list: SessionList, empty: string) {
   if (list.archived.length) {
     const open = showArchived.has(key);
     const toggle = el("div", "session archived-toggle");
-    toggle.append(createElement(open ? ChevronDown : ChevronRight, { class: "icon" }), el("span", "", `Archived (${list.archived.length})`));
+    toggle.append(createElement(open ? ChevronDown : ChevronRight, { class: "icon" }), el("span", "", "Archived"));
     toggle.onclick = () => {
       if (!showArchived.delete(key)) showArchived.add(key);
       if (last) render(last);
@@ -167,13 +169,38 @@ openBtn.addEventListener("click", async () => {
 newChatBtn.append(createElement(SquarePen, { class: "icon" }));
 newChatBtn.addEventListener("click", () => last && openSession(last.chat_dir).catch(showError));
 
-document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) =>
+document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => {
+  b.prepend(createElement(b.dataset.mode === "chat" ? MessageSquare : Code, { class: "icon" }));
   b.addEventListener("click", () => {
     mode = b.dataset.mode!;
     localStorage.setItem("mode", mode);
     if (last) render(last);
-  }),
-);
+  });
+});
+
+// Drag the sidebar's right edge to resize; width persists. Double-click resets.
+const sidebar = document.querySelector<HTMLElement>("#sidebar")!;
+const resizer = el("div", "sidebar-resizer");
+sidebar.append(resizer);
+const setWidth = (w: number) => (sidebar.style.width = `${Math.min(Math.max(w, 180), 480)}px`);
+const savedWidth = Number(localStorage.getItem("sidebarWidth"));
+if (savedWidth) setWidth(savedWidth);
+resizer.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  resizer.setPointerCapture(e.pointerId);
+  document.body.classList.add("resizing");
+  const move = (ev: PointerEvent) => setWidth(ev.clientX);
+  resizer.addEventListener("pointermove", move);
+  resizer.addEventListener("pointerup", () => {
+    resizer.removeEventListener("pointermove", move);
+    document.body.classList.remove("resizing");
+    localStorage.setItem("sidebarWidth", String(sidebar.offsetWidth));
+  }, { once: true });
+});
+resizer.addEventListener("dblclick", () => {
+  sidebar.style.width = "";
+  localStorage.removeItem("sidebarWidth");
+});
 
 listen("sessions-changed", refresh);
 document.addEventListener("sessions-dirty", refresh); // e.g. a tab archived its thread

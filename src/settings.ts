@@ -2,7 +2,7 @@
 import { Settings, X, createElement } from "lucide";
 import { el } from "./dom";
 
-const DEFAULTS = { badgeDone: true };
+const DEFAULTS = { badgeDone: true, toasts: true };
 type Key = keyof typeof DEFAULTS;
 
 export const settings: typeof DEFAULTS = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") };
@@ -42,7 +42,11 @@ head.append(el("h2", "", "Settings"), close);
 const body = el("div", "settings-body"); // fills the dialog, so only backdrop clicks hit `dialog`
 body.append(
   head,
-  group("Notifications", toggle("badgeDone", "Badge Dock icon when done", "When a session finishes while the window is in the background")),
+  group(
+    "Notifications",
+    toggle("toasts", "Allow toast notifications", "When a session finishes or needs input in the background; click to open it"),
+    toggle("badgeDone", "Badge Dock icon when done", "When a session finishes while the window is in the background"),
+  ),
 );
 dialog.append(body);
 dialog.onclick = (ev) => ev.target === dialog && dialog.close(); // click on the backdrop
