@@ -15,14 +15,14 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 
 ## v1 features
 
-- [ ] Dark theme
-- [ ] Folder sidebar showing starred and opened folders, with Open/Close buttons
-- [ ] The 5 most recent sessions per folder, titled by first prompt
+- [x] Dark theme
+- [x] Folder sidebar showing starred and opened folders, with Open/Close buttons
+- [x] The 5 most recent sessions per folder, titled by first prompt
 - [ ] Opening a saved thread shows a one-line AI summary of what the user asked for above the log: the saved one at once, refreshed in the background if the thread changed; cached in `thread-summaries-v4.json`
-- [ ] A new session in a folder
-- [ ] Resuming a session from the recent list
+- [x] A new session in a folder
+- [x] Resuming a session from the recent list
 - [ ] Archiving a folder thread (X on hover); a per-folder Archived list restores it. Session files are untouched; archived ids live in `config.json`
-- [ ] A tab per running session with prompt input and streamed output
+- [x] A tab per running session with prompt input and streamed output
 - [x] A per-session status animation for running, idle, and needs-input states
 - [ ] A Dock icon badge while any session is running or needs input (no bouncing)
 - [ ] A toast notification when a session finishes or needs input; clicking it focuses that tab
