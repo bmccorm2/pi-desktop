@@ -436,6 +436,11 @@ function activate(tab?: ChatTab) {
   tab?.input.focus();
 }
 
+/** Closes the tab showing `file`, if any. */
+export function closeSession(file: string) {
+  [...tabs.values()].find((t) => t.file === file)?.close();
+}
+
 // Events can arrive before rpc_spawn resolves; hold them until the tab exists.
 const early = new Map<number, Msg[]>();
 const pendingExit = new Map<number, number | null>();
