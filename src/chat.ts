@@ -90,6 +90,11 @@ export function sessionStates() {
   return m;
 }
 
+/** Live state of each open tab, keyed by tab id (includes tabs with no file yet). */
+export function tabStates() {
+  return new Map([...tabs].map(([id, t]) => [id, t.state]));
+}
+
 class ChatTab {
   file?: string;
   sessionId?: string;

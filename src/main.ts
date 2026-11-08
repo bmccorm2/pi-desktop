@@ -4,6 +4,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ArchiveRestore, ChevronDown, ChevronRight, FolderClosed, FolderOpen, Plus, SquarePen, Star, X, createElement } from "lucide";
 import { closeSession, openSession, sessionStates } from "./chat";
 import { el } from "./dom";
+import "./settings";
+import "./badge";
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number }
 interface SessionList { recent: Session[]; archived: Session[] }

@@ -21,7 +21,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - running: from `agent_start` to `agent_settled` (`agent_end` can be followed by retries/compaction/queued work)
   - needs-input: from an `extension_ui_request` whose `method` is a dialog (`select`, `confirm`, `input`, `editor`) until it's answered; `notify`/`setStatus`/`setWidget`/`setTitle`/`set_editor_text` are fire-and-forget and arrive constantly (extensions emit them at startup)
   - idle: otherwise
-- **Dock**: Badge only (`set_badge_label`), no bounce or animation; show a count or dot while sessions are running or need input
+- **Dock**: Badge only (`set_badge_label`), no bounce or animation; shows the count of unread finished sessions
 - **Notifications**: Use native notifications with a click callback, and only notify when the window or tab is not focused.
 - **Starred/opened folders**: Store in the app config JSON in the app data folder.
 
@@ -48,8 +48,9 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - [x] Prompt shortcuts: Up/Down recall earlier prompts, Opt+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
 - [x] **5.** Add per-session state and animations
   - `ChatTab.state`: needs-input while any dialog is unanswered, else running between `agent_start`/`agent_settled`, else idle. Shown as `data-state` on the tab and its sidebar row (spinner / pulsing amber dot / nothing); `sessionStates()` + the `tab-state` document event keep the sidebar in sync
-- [ ] **6.** Add the Dock badge while any session is running or needs input (no bouncing)
+- [x] **6.** Add the Dock badge for unread agent responses (no bouncing)
   - Settings dialog (gear, bottom-left) with a Notifications group; Badge Dock icon when done (localStorage): the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
+  - `src/badge.ts`: the badge counts tabs that finished while unfocused (on by default); `src/settings.ts` holds `settings` (localStorage `settings`, `settings-changed` document event) and the dialog
 - [ ] **7.** Add toast notifications when a session finishes or needs input; clicking one focuses that tab
   - Settings → Notifications: Allow toast notifications (localStorage)
 - [ ] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
