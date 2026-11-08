@@ -1,6 +1,7 @@
+mod rpc;
 mod sessions;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -11,6 +12,10 @@ pub fn run() {
         .setup(|app| {
             let watcher = sessions::watch(app.handle())?;
             app.manage(watcher);
+            let handle = app.handle().clone();
+            app.manage(rpc::Rpc::new(move |ev, payload| {
+                let _ = handle.emit(ev, payload);
+            }));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -18,7 +23,15 @@ pub fn run() {
             sessions::open_folder,
             sessions::close_folder,
             sessions::star_folder,
+            rpc::rpc_spawn,
+            rpc::rpc_send,
+            rpc::rpc_kill,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                app.state::<rpc::Rpc>().shutdown();
+            }
+        });
 }

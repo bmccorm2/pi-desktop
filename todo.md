@@ -37,7 +37,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 - **RPC manager**: Run one child process per tab. Split stdout only on LF, not with a generic line reader (U+2028 issue). Read stdout continuously and correlate commands by `id`. Each child is killed when its tab or the app closes.
 - **States**:
   - running: from `agent_start` to `agent_settled` (`agent_end` can be followed by retries/compaction/queued work)
-  - needs-input: from `extension_ui_request`
+  - needs-input: from an `extension_ui_request` whose `method` is a dialog (`select`, `confirm`, `input`, `editor`) until it's answered; `notify`/`setStatus`/`setWidget`/`setTitle`/`set_editor_text` are fire-and-forget and arrive constantly (extensions emit them at startup)
   - idle: otherwise
 - **Dock**: Badge only (`set_badge_label`), no bounce or animation; show a count or dot while sessions are running or need input
 - **Notifications**: Use native notifications with a click callback, and only notify when the window or tab is not focused.
@@ -50,7 +50,10 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - In `tauri.conf.json`, set `beforeDevCommand` to `bun run dev` and `beforeBuildCommand` to `bun run build` (the scaffold fills these in when you choose bun)
   - The Tauri CLI is a project dev dependency (`bun add -D @tauri-apps/cli`), so no global install is needed
 - [x] **2.** Build the session reader, folder discovery, the 5-recent list, and the file watcher
-- [ ] **3.** Build the RPC process manager: spawn, prompt, stream, stop, and kill on exit
+- [x] **3.** Build the RPC process manager: spawn, prompt, stream, stop, and kill on exit
+  - `src-tauri/src/rpc.rs`. Commands: `rpc_spawn {cwd, session?} -> tab`, `rpc_send {tab, cmd} -> response data` (id assigned and correlated in Rust; `extension_ui_response` resolves `null` at once), `rpc_kill {tab}` (closes stdin, SIGKILL after 2s). Stop a run with `rpc_send {type:"abort"}`
+  - Events: `rpc {tab, msg}` (all non-correlated stdout records), `rpc-stderr {tab, line}`, `rpc-exit {tab, code}`
+  - Children get the login shell's PATH (Finder-launched apps lack `~/.bun/bin` and `node`); `PI_BIN` overrides the `pi` binary
 - [ ] **4.** Build the chat tab UI: input box and streamed messages/tool output
 - [ ] **5.** Add per-session state and animations
 - [ ] **6.** Add the Dock badge
@@ -67,5 +70,5 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 
 ## Open questions (resolve during the build)
 
-- [ ] Find which RPC events reliably mark run start/end: `agent_start` → `agent_settled`
+- [x] Find which RPC events reliably mark run start/end: `agent_start` → `agent_settled` (confirmed in `rpc::tests::prompt_streams_until_settled`)
 - [ ] Render markdown in assistant replies: `marked` + `DOMPurify`; images are dropped; http(s)/mailto links open in the system browser
