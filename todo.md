@@ -49,7 +49,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Use bun as the package manager: `bun create tauri-app`, pick bun and a vanilla TypeScript (Vite) template, then `bun install` and `bun run tauri dev`
   - In `tauri.conf.json`, set `beforeDevCommand` to `bun run dev` and `beforeBuildCommand` to `bun run build` (the scaffold fills these in when you choose bun)
   - The Tauri CLI is a project dev dependency (`bun add -D @tauri-apps/cli`), so no global install is needed
-- [ ] **2.** Build the session reader, folder discovery, the 5-recent list, and the file watcher
+- [x] **2.** Build the session reader, folder discovery, the 5-recent list, and the file watcher
 - [ ] **3.** Build the RPC process manager: spawn, prompt, stream, stop, and kill on exit
 - [ ] **4.** Build the chat tab UI: input box and streamed messages/tool output
 - [ ] **5.** Add per-session state and animations
