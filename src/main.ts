@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, MessageSquare, Plus, SquarePen, Star, createElement } from "lucide";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Star, createElement } from "lucide";
 import { closeSession, openSession, sessionStates } from "./chat";
 import { el } from "./dom";
 import "./settings";
@@ -103,10 +103,52 @@ function folderBox(f: Folder) {
     button(createElement(Star, { class: f.starred ? "icon star on" : "icon star" }), f.starred ? "Unstar" : "Star", () =>
       invoke("star_folder", { path: f.path, starred: !f.starred })),
   );
-  if (!f.starred) head.append(button("×", "Close", () => invoke("close_folder", { path: f.path })));
+  if (f.starred) head.prepend(dragHandle(box));
+  else head.append(button("×", "Close", () => invoke("close_folder", { path: f.path })));
+  box.dataset.path = f.path;
+  box.classList.toggle("starred", f.starred);
   setCollapsed(collapsed.has(f.path));
   box.append(head, ...sessionRows(f.path, f, "No sessions"));
   return box;
+}
+
+// Drag a starred folder by its handle to reorder; the new order is saved on drop.
+let dragging = false;
+function dragHandle(box: HTMLElement) {
+  const h = el("span", "icon-btn drag-handle");
+  h.title = "Drag to reorder";
+  h.append(createElement(Menu, { class: "icon" }));
+  h.onclick = (e) => e.stopPropagation();
+  h.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // Window listeners, not pointer capture: moving the box in the DOM would drop the capture.
+    dragging = true;
+    box.classList.add("dragging");
+    document.body.classList.add("reordering");
+    const move = (ev: PointerEvent) => {
+      const others = [...foldersEl.querySelectorAll<HTMLElement>(".folder.starred")].filter((b) => b !== box);
+      const next = others.find((b) => { const r = b.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
+      const last = others[others.length - 1];
+      if (next) { if (box.nextElementSibling !== next) next.before(box); }
+      else if (last && last.nextElementSibling !== box) last.after(box);
+    };
+    const end = async () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      box.classList.remove("dragging");
+      document.body.classList.remove("reordering");
+      dragging = false;
+      const paths = [...foldersEl.querySelectorAll<HTMLElement>(".folder.starred")].map((b) => b.dataset.path!);
+      await invoke("reorder_starred", { paths }).catch(showError);
+      refresh();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  });
+  return h;
 }
 
 function render(snap: Snapshot) {
@@ -154,7 +196,7 @@ function showError(e: unknown) {
 let pending = false;
 let again = false;
 async function refresh() {
-  if (pending) return void (again = true);
+  if (pending || dragging) return void (again = true);
   pending = true;
   try {
     render(await invoke<Snapshot>("list_folders"));

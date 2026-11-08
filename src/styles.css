@@ -628,6 +628,44 @@ body.resizing {
   fill: currentColor;
 }
 
+/* Rule between every pair of folders. */
+.folder + .folder {
+  border-top: 2px solid var(--border);
+}
+
+/* Thicker divider, with space, between the starred block and the merely open folders. */
+.folder.starred + .folder:not(.starred) {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top-width: 4px;
+}
+
+/* Faint rule between threads, inset to line up with the titles. */
+.session + .session::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 44px;
+  right: 12px;
+  border-top: 1px solid rgb(255 255 255 / 0.05);
+}
+
+.drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.reordering,
+.reordering * {
+  cursor: grabbing !important;
+}
+
+.folder.dragging {
+  opacity: 0.6;
+  background: var(--bg-elev);
+  border-radius: 6px;
+}
+
 .folder.collapsed .session {
   display: none;
 }

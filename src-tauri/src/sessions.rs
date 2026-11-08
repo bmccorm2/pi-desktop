@@ -361,6 +361,18 @@ pub fn star_folder(app: AppHandle, path: String, starred: bool) -> Result<(), St
     })
 }
 
+// Sets the starred folders' order; unknown paths are ignored, missing ones keep their place at the end.
+#[tauri::command]
+pub fn reorder_starred(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
+    update_config(&app, |c| {
+        let old: Vec<String> = c.pinned.iter().map(|p| normalize(p)).collect();
+        let mut next: Vec<String> = paths.iter().map(|p| normalize(p)).filter(|p| old.contains(p)).collect();
+        let rest: Vec<String> = old.into_iter().filter(|p| !next.contains(p)).collect();
+        next.extend(rest);
+        c.pinned = next;
+    })
+}
+
 // Hides a session from its recent list (the file is untouched), or restores it.
 #[tauri::command]
 pub fn archive_session(app: AppHandle, id: String, archived: bool) -> Result<(), String> {
