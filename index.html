@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>pi-desktop</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <header class="sidebar-header">
+          <span class="sidebar-title">Folders</span>
+          <button id="open-folder" class="btn" type="button">Open</button>
+        </header>
+        <nav id="folders"></nav>
+      </aside>
+
+      <main id="main">
+        <div id="tabs" role="tablist"></div>
+        <section id="tab-content">
+          <div class="empty">No session open</div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>
