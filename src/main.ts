@@ -174,4 +174,5 @@ document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) =>
 );
 
 listen("sessions-changed", refresh);
+document.addEventListener("sessions-dirty", refresh); // e.g. a tab archived its thread
 refresh();

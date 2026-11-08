@@ -1,8 +1,16 @@
 mod rpc;
 mod sessions;
+mod summary;
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{Emitter, Manager};
+
+// Menu items whose id is emitted as a frontend event.
+const TAB_ITEMS: [(&str, &str, &str); 3] = [
+    ("new-thread", "New Thread", "CmdOrCtrl+N"),
+    ("close-tab", "Close Tab", "CmdOrCtrl+W"),
+    ("archive-thread", "Archive Thread", "CmdOrCtrl+Shift+X"),
+];
 
 // Default menu, but Cmd+W closes the active tab instead of the (only) window.
 fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -18,7 +26,9 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             }
         }
         if sub.text()? == "File" {
-            sub.prepend(&MenuItem::with_id(app, "close-tab", "Close Tab", true, Some("CmdOrCtrl+W"))?)?;
+            for (i, (id, label, key)) in TAB_ITEMS.into_iter().enumerate() {
+                sub.insert(&MenuItem::with_id(app, id, label, true, Some(key))?, i)?;
+            }
         }
     }
     Ok(menu)
@@ -41,8 +51,8 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, ev| {
-            if ev.id() == "close-tab" {
-                let _ = app.emit("close-tab", ());
+            if let Some((id, ..)) = TAB_ITEMS.iter().find(|(id, ..)| ev.id() == *id) {
+                let _ = app.emit(id, ());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -54,6 +64,8 @@ pub fn run() {
             rpc::rpc_spawn,
             rpc::rpc_send,
             rpc::rpc_kill,
+            summary::summary_get,
+            summary::summary_refresh,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

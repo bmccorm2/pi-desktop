@@ -360,8 +360,63 @@ body {
   gap: 6px;
 }
 
+.summary {
+  padding: 6px 20px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.thumb {
+  max-height: 64px;
+  max-width: 120px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.composer .thumb {
+  cursor: pointer;
+}
+
+.msg.user .attachments {
+  margin-top: 6px;
+}
+
+.prompt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: text;
+}
+
+.prompt-box:focus-within {
+  border-color: var(--accent);
+}
+
+.prompt-box .attachments {
+  padding: 8px 10px 0;
+}
+
+.prompt-box .prompt {
+  border: none;
+  background: transparent;
+}
+
 .composer {
   display: flex;
+  flex-direction: column;
   max-width: 900px;
   width: 100%;
   margin: 0 auto;

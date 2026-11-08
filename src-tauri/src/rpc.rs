@@ -29,7 +29,7 @@ const GRACE: Duration = Duration::from_secs(2);
 
 // GUI apps launched from Finder get a minimal PATH; borrow the login shell's
 // so `pi` and its `#!/usr/bin/env node` shebang resolve.
-fn login_path() -> &'static str {
+pub(crate) fn login_path() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
         let cur = std::env::var("PATH").unwrap_or_default();
@@ -51,6 +51,10 @@ fn login_path() -> &'static str {
     })
 }
 
+pub(crate) fn pi_bin() -> String {
+    std::env::var("PI_BIN").unwrap_or_else(|_| "pi".into())
+}
+
 impl Rpc {
     pub fn new(emit: impl Fn(&str, Value) + Send + Sync + 'static) -> Self {
         Rpc {
@@ -61,7 +65,7 @@ impl Rpc {
     }
 
     pub fn spawn(&self, cwd: &str, args: &[String]) -> Result<u64, String> {
-        let pi = std::env::var("PI_BIN").unwrap_or_else(|_| "pi".into());
+        let pi = pi_bin();
         let mut child = Command::new(&pi)
             .args(["--mode", "rpc"])
             .args(args)

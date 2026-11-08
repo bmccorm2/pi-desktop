@@ -39,13 +39,13 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - `src-tauri/src/rpc.rs`. Commands: `rpc_spawn {cwd, session?} -> tab`, `rpc_send {tab, cmd} -> response data` (id assigned and correlated in Rust; `extension_ui_response` resolves `null` at once), `rpc_kill {tab}` (closes stdin, SIGKILL after 2s). Stop a run with `rpc_send {type:"abort"}`
   - Events: `rpc {tab, msg}` (all non-correlated stdout records), `rpc-stderr {tab, line}`, `rpc-exit {tab, code}`
   - Children get the login shell's PATH (Finder-launched apps lack `~/.bun/bin` and `node`); `PI_BIN` overrides the `pi` binary
-- [ ] **4.** Build the chat tab UI: input box and streamed messages/tool output
+- [x] **4.** Build the chat tab UI: input box and streamed messages/tool output
   - `src/chat.ts`: `openSession(cwd, file?)` spawns a tab (or focuses the one already open for `file`), loads history with `get_messages`, then renders `rpc` events live. Sidebar: click a recent session to resume, pen icon for a new session
   - No send button: Enter sends (steers while running), Shift+Enter is a newline, Esc stops a run (`abort`)
   - Dialog `extension_ui_request`s render inline (select/confirm/input/editor + Cancel); `notify` shows as a note
-  - [ ] One-line AI summary of what the user asked for, above a saved thread's log: the saved one shows at once, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
-  - [ ] Tab shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order (Cmd+Tab is the OS app switcher), Cmd+N opens a new thread like the active tab, Cmd+W closes the tab, Cmd+Shift+X archives and closes the thread (Cmd+X is Cut; needs the archive item in m2)
-  - [ ] Prompt shortcuts: Up/Down recall earlier prompts, Ctrl+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
+  - [x] One-line AI summary of what the user asked for, above a saved thread's log: the saved one shows at once, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
+  - [x] Tab shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order (Cmd+Tab is the OS app switcher), Cmd+N opens a new thread like the active tab, Cmd+W closes the tab, Cmd+Shift+X archives and closes the thread (Cmd+X is Cut; needs the archive item in m2)
+  - [x] Prompt shortcuts: Up/Down recall earlier prompts, Opt+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
 - [x] **5.** Add per-session state and animations
   - `ChatTab.state`: needs-input while any dialog is unanswered, else running between `agent_start`/`agent_settled`, else idle. Shown as `data-state` on the tab and its sidebar row (spinner / pulsing amber dot / nothing); `sessionStates()` + the `tab-state` document event keep the sidebar in sync
 - [ ] **6.** Add the Dock badge while any session is running or needs input (no bouncing)

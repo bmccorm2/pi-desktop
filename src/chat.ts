@@ -15,6 +15,8 @@ const emptyEl = contentEl.querySelector<HTMLElement>(".empty")!;
 
 const tabs = new Map<number, ChatTab>();
 let active: ChatTab | undefined;
+let mru: ChatTab[] = []; // most recently activated first
+let cycle: { list: ChatTab[]; i: number } | undefined; // Ctrl+Tab in progress
 
 // ---------- markdown ----------
 
@@ -64,6 +66,14 @@ function clip(s: string) {
 // ---------- tab ----------
 
 interface Block { el: HTMLElement; text: string }
+interface Image { data: string; mimeType: string }
+
+const dataUrl = (im: Image) => `data:${im.mimeType};base64,${im.data}`;
+function thumb(im: Image) {
+  const img = el("img", "thumb");
+  img.src = dataUrl(im);
+  return img;
+}
 
 export type State = "idle" | "running" | "needs-input";
 const STATE_LABEL: Record<State, string> = { idle: "Idle", running: "Running", "needs-input": "Needs input" };
@@ -82,6 +92,11 @@ export function sessionStates() {
 
 class ChatTab {
   file?: string;
+  sessionId?: string;
+  history: string[] = []; // user prompts, for Up/Down recall
+  histIdx = 0; // == history.length when not recalling
+  draft = ""; // what was typed before recalling
+  images: Image[] = []; // pasted, sent with the next prompt
   running = false;
   exited = false;
   dialogs = new Set<string>(); // unanswered dialog request ids
@@ -98,6 +113,8 @@ class ChatTab {
   log = el("div", "log");
   inner = el("div", "log-inner");
   input = el("textarea", "prompt");
+  attach = el("div", "attachments");
+  summary = el("div", "summary");
 
   constructor(public id: number, public cwd: string, title: string) {
     this.label.textContent = title;
@@ -119,17 +136,88 @@ class ChatTab {
     this.input.rows = 3;
     this.input.placeholder = "Message pi… (Enter to send, Shift+Enter for newline, Esc to stop)";
     this.input.onkeydown = (ev) => {
-      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+      if (ev.isComposing) return;
+      const plain = !ev.shiftKey && !ev.altKey && !ev.metaKey && !ev.ctrlKey;
+      if (ev.key === "Enter" && !ev.shiftKey) {
         ev.preventDefault();
         this.send();
+      } else if (ev.altKey && !ev.metaKey && !ev.ctrlKey && ev.code === "KeyQ") {
+        ev.preventDefault();
+        this.send(true);
       } else if (ev.key === "Escape" && this.running) {
         ev.preventDefault();
         this.abort();
+      } else if (plain && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+        if (this.recall(ev.key === "ArrowUp" ? -1 : 1)) ev.preventDefault();
       }
     };
+    this.input.oninput = () => (this.histIdx = this.history.length);
+    this.input.onpaste = (ev) => this.paste(ev);
+    this.attach.hidden = this.summary.hidden = true;
     const composer = el("div", "composer");
-    composer.append(this.input);
-    this.pane.append(this.log, composer);
+    const box = el("div", "prompt-box"); // pasted images sit inside the box, above the text
+    box.append(this.attach, this.input);
+    box.onclick = (ev) => ev.target === box && this.input.focus();
+    composer.append(box);
+    this.pane.append(this.summary, this.log, composer);
+  }
+
+  // Up on the first line / Down on the last line walk through earlier prompts.
+  recall(dir: -1 | 1) {
+    const { value, selectionStart: a, selectionEnd: b } = this.input;
+    if (a !== b || (dir < 0 ? value.slice(0, a) : value.slice(a)).includes("\n")) return false;
+    const i = this.histIdx + dir;
+    if (i < 0 || i > this.history.length) return false;
+    if (this.histIdx === this.history.length) this.draft = value;
+    this.histIdx = i;
+    this.input.value = i === this.history.length ? this.draft : this.history[i];
+    this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+    return true;
+  }
+
+  setImages(list: Image[]) {
+    this.images = list;
+    this.attach.replaceChildren(
+      ...list.map((im) => {
+        const img = thumb(im);
+        img.title = "Click to remove";
+        img.onclick = () => this.setImages(this.images.filter((x) => x !== im));
+        return img;
+      }),
+    );
+    this.attach.hidden = !list.length;
+  }
+
+  paste(ev: ClipboardEvent) {
+    const dt = ev.clipboardData;
+    const files = Array.from(dt?.items ?? [])
+      .filter((i) => i.kind === "file" && i.type.startsWith("image/"))
+      .map((i) => i.getAsFile())
+      .filter((f): f is File => !!f);
+    if (!files.length) return;
+    if (!dt!.types.includes("text/plain")) ev.preventDefault();
+    for (const f of files) {
+      const r = new FileReader();
+      r.onload = () => {
+        const url = r.result as string;
+        this.setImages([...this.images, { mimeType: f.type, data: url.slice(url.indexOf(",") + 1) }]);
+      };
+      r.readAsDataURL(f);
+    }
+  }
+
+  setSummary(s?: string | null) {
+    this.summary.textContent = this.summary.title = s ?? "";
+    this.summary.hidden = !s;
+  }
+
+  // Regenerates the AI summary in the background if the thread changed.
+  refreshSummary() {
+    const f = this.file;
+    if (!f) return;
+    invoke<string | null>("summary_refresh", { file: f })
+      .then((s) => this.file === f && s && this.setSummary(s))
+      .catch(console.warn);
   }
 
   rpc(cmd: Msg) {
@@ -161,16 +249,26 @@ class ChatTab {
     this.updateState();
   }
 
-  async send() {
+  // While a run is going, Enter steers and Opt+Q (`queue`) waits for the run to finish.
+  async send(queue = false) {
     const message = this.input.value.trim();
-    if (!message || this.exited) return;
+    const saved = this.images;
+    if ((!message && !saved.length) || this.exited) return;
+    const behavior = this.running ? (queue ? "followUp" : "steer") : undefined;
     this.input.value = "";
+    this.setImages([]);
     try {
-      // While a run is going, Enter steers.
-      await this.rpc({ type: "prompt", message, ...(this.running && { streamingBehavior: "steer" }) });
+      await this.rpc({
+        type: "prompt",
+        message,
+        ...(saved.length ? { images: saved.map((im) => ({ type: "image", ...im })) } : {}),
+        ...(behavior ? { streamingBehavior: behavior } : {}),
+      });
+      if (behavior === "followUp") this.note(`Queued: ${message.split("\n")[0]}`);
     } catch (e) {
       this.note(String(e), "error");
       this.input.value = message;
+      this.setImages(saved);
     }
     this.stick();
   }
@@ -182,10 +280,25 @@ class ChatTab {
   close() {
     invoke("rpc_kill", { tab: this.id }).catch(console.error);
     tabs.delete(this.id);
+    mru = mru.filter((t) => t !== this);
+    cycle = undefined;
     stateChanged();
     this.btn.remove();
     this.pane.remove();
-    if (active === this) activate([...tabs.values()].pop());
+    if (active === this) activate(mru[0]);
+  }
+
+  // Hides the thread from its recent list, then closes the tab.
+  async archive() {
+    if (this.sessionId) {
+      try {
+        await invoke("archive_session", { id: this.sessionId, archived: true });
+      } catch (e) {
+        return this.note(String(e), "error");
+      }
+      document.dispatchEvent(new Event("sessions-dirty"));
+    }
+    this.close();
   }
 
   // ---------- rendering ----------
@@ -245,8 +358,21 @@ class ChatTab {
   renderMessage(m: Msg) {
     switch (m.role) {
       case "user": {
-        const text = textOf(m.content);
-        this.addMsg("user").textContent = text;
+        const parts: Msg[] = Array.isArray(m.content) ? m.content : [];
+        const text = typeof m.content === "string" ? m.content : parts.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+        const box = this.addMsg("user");
+        box.textContent = text;
+        const imgs = parts.filter((c) => c.type === "image" && c.data);
+        if (imgs.length) {
+          const row = el("div", "attachments");
+          row.append(...imgs.map(thumb));
+          box.append(row);
+        }
+        if (text && text !== this.history[this.history.length - 1]) {
+          const recalling = this.histIdx < this.history.length;
+          this.history.push(text);
+          if (!recalling) this.histIdx = this.history.length;
+        }
         if (this.label.textContent === "New session") this.label.textContent = text.split("\n")[0].slice(0, 40);
         break;
       }
@@ -363,6 +489,7 @@ class ChatTab {
         break;
       case "agent_settled":
         this.setRunning(false);
+        this.refreshSummary();
         break;
       case "message_start":
         if (msg.message?.role === "assistant") {
@@ -426,8 +553,10 @@ class ChatTab {
 
 // ---------- tab management ----------
 
-function activate(tab?: ChatTab) {
+// `track` = false while Ctrl+Tab cycles, so MRU order holds until Ctrl is released.
+function activate(tab?: ChatTab, track = true) {
   active = tab;
+  if (tab && track) mru = [tab, ...mru.filter((t) => t !== tab)];
   for (const t of tabs.values()) {
     t.btn.classList.toggle("active", t === tab);
     t.pane.hidden = t !== tab;
@@ -456,11 +585,15 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
   tabsEl.append(tab.btn);
   contentEl.append(tab.pane);
   activate(tab);
+  if (file) invoke<string | null>("summary_get", { file }).then((s) => tab.setSummary(s), console.warn);
   try {
     const { messages } = await tab.rpc({ type: "get_messages" });
     messages.forEach((m: Msg) => tab.renderMessage(m));
-    tab.file ??= (await tab.rpc({ type: "get_state" })).sessionFile;
+    const st = await tab.rpc({ type: "get_state" });
+    tab.file ??= st.sessionFile;
+    tab.sessionId = st.sessionId;
     stateChanged();
+    tab.refreshSummary();
   } catch (e) {
     tab.note(String(e), "error");
   }
@@ -472,14 +605,37 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
   tab.stick();
 }
 
-// Cmd+W (menu item) and Ctrl+W close the active tab, never the window.
+// Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+Shift+X archive and close.
+listen("new-thread", () => active && openSession(active.cwd).catch(console.error));
 listen("close-tab", () => active?.close());
-document.addEventListener("keydown", (ev) => {
-  if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === "w") {
-    ev.preventDefault();
-    active?.close();
-  }
-});
+listen("archive-thread", () => active?.archive());
+
+// Ctrl+W closes the tab; Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order.
+document.addEventListener(
+  "keydown",
+  (ev) => {
+    if (!ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key.toLowerCase() === "w") {
+      ev.preventDefault();
+      active?.close();
+    } else if (ev.key === "Tab") {
+      ev.preventDefault();
+      if (!mru.length) return;
+      cycle ??= { list: [...mru], i: 0 };
+      const n = cycle.list.length;
+      cycle.i = (cycle.i + (ev.shiftKey ? n - 1 : 1)) % n;
+      activate(cycle.list[cycle.i], false);
+    }
+  },
+  true,
+);
+function endCycle() {
+  const t = cycle?.list[cycle.i];
+  cycle = undefined;
+  if (t && tabs.get(t.id) === t) activate(t);
+}
+document.addEventListener("keyup", (ev) => ev.key === "Control" && endCycle());
+window.addEventListener("blur", endCycle);
 
 listen<{ tab: number; msg: Msg }>("rpc", ({ payload: { tab, msg } }) => {
   const t = tabs.get(tab);
