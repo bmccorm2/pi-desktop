@@ -467,6 +467,15 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
   tab.stick();
 }
 
+// Cmd+W (menu item) and Ctrl+W close the active tab, never the window.
+listen("close-tab", () => active?.close());
+document.addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === "w") {
+    ev.preventDefault();
+    active?.close();
+  }
+});
+
 listen<{ tab: number; msg: Msg }>("rpc", ({ payload: { tab, msg } }) => {
   const t = tabs.get(tab);
   if (t) t.onEvent(msg);
