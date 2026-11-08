@@ -309,8 +309,6 @@ body {
 
 .composer {
   display: flex;
-  gap: 8px;
-  align-items: flex-end;
   max-width: 900px;
   width: 100%;
   margin: 0 auto;
@@ -331,10 +329,6 @@ body {
 
 .prompt:focus {
   border-color: var(--accent);
-}
-
-.btn.stop {
-  border-color: #ff7b72;
 }
 
 .btn:disabled {

@@ -56,7 +56,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Children get the login shell's PATH (Finder-launched apps lack `~/.bun/bin` and `node`); `PI_BIN` overrides the `pi` binary
 - [x] **4.** Build the chat tab UI: input box and streamed messages/tool output
   - `src/chat.ts`: `openSession(cwd, file?)` spawns a tab (or focuses the one already open for `file`), loads history with `get_messages`, then renders `rpc` events live. Sidebar: click a recent session to resume, pen icon for a new session
-  - Enter sends (steers while running), Shift+Enter is a newline; the button becomes Stop (`abort`) while running with an empty prompt
+  - No send button: Enter sends (steers while running), Shift+Enter is a newline, Esc stops a run (`abort`)
   - Dialog `extension_ui_request`s render inline (select/confirm/input/editor + Cancel); `notify` shows as a note
 - [ ] **5.** Add per-session state and animations
 - [ ] **6.** Add the Dock badge

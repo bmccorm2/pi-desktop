@@ -81,7 +81,6 @@ class ChatTab {
   log = el("div", "log");
   inner = el("div", "log-inner");
   input = el("textarea", "prompt");
-  sendBtn = el("button", "btn send", "Send");
 
   constructor(public id: number, public cwd: string, title: string) {
     this.label.textContent = title;
@@ -100,18 +99,18 @@ class ChatTab {
       this.follow = this.log.scrollTop + this.log.clientHeight >= this.log.scrollHeight - 40;
     };
     this.input.rows = 3;
-    this.input.placeholder = "Message pi… (Enter to send, Shift+Enter for newline)";
+    this.input.placeholder = "Message pi… (Enter to send, Shift+Enter for newline, Esc to stop)";
     this.input.onkeydown = (ev) => {
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
         this.send();
+      } else if (ev.key === "Escape" && this.running) {
+        ev.preventDefault();
+        this.abort();
       }
     };
-    this.input.oninput = () => this.updateButton();
-    this.sendBtn.type = "button";
-    this.sendBtn.onclick = () => (this.running && !this.input.value.trim() ? this.abort() : this.send());
     const composer = el("div", "composer");
-    composer.append(this.input, this.sendBtn);
+    composer.append(this.input);
     this.pane.append(this.log, composer);
   }
 
@@ -127,25 +126,15 @@ class ChatTab {
     this.inner.append(el("div", `note ${kind}`, text));
   }
 
-  updateButton() {
-    const stop = this.running && !this.input.value.trim();
-    this.sendBtn.textContent = stop ? "Stop" : this.running ? "Steer" : "Send";
-    this.sendBtn.classList.toggle("stop", stop);
-    this.sendBtn.disabled = this.exited;
-    this.input.disabled = this.exited;
-  }
-
   setRunning(r: boolean) {
     this.running = r;
     this.btn.classList.toggle("running", r);
-    this.updateButton();
   }
 
   async send() {
     const message = this.input.value.trim();
     if (!message || this.exited) return;
     this.input.value = "";
-    this.updateButton();
     try {
       // While a run is going, Enter steers.
       await this.rpc({ type: "prompt", message, ...(this.running && { streamingBehavior: "steer" }) });
@@ -153,7 +142,6 @@ class ChatTab {
       this.note(String(e), "error");
       this.input.value = message;
     }
-    this.updateButton();
     this.stick();
   }
 
@@ -390,6 +378,7 @@ class ChatTab {
 
   onExit(code: number | null) {
     this.exited = true;
+    this.input.disabled = true;
     this.setRunning(false);
     this.note(`pi exited${code == null ? "" : ` (code ${code})`}`, code ? "error" : "info");
     if (code && this.stderr.length) this.inner.append(el("pre", "tool-out", this.stderr.join("\n")));
