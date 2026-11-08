@@ -12,8 +12,12 @@
     <div id="app">
       <aside id="sidebar">
         <header class="sidebar-header">
-          <span class="sidebar-title">Folders</span>
+          <div class="mode-switch" role="tablist">
+            <button type="button" data-mode="chat">Chat</button>
+            <button type="button" data-mode="code">Code</button>
+          </div>
           <button id="open-folder" class="icon-btn" type="button" title="Open folder" aria-label="Open folder"></button>
+          <button id="new-chat" class="icon-btn" type="button" title="New chat" aria-label="New chat"></button>
         </header>
         <nav id="folders"></nav>
       </aside>

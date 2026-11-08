@@ -31,10 +31,10 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Use bun as the package manager: `bun create tauri-app`, pick bun and a vanilla TypeScript (Vite) template, then `bun install` and `bun run tauri dev`
   - In `tauri.conf.json`, set `beforeDevCommand` to `bun run dev` and `beforeBuildCommand` to `bun run build` (the scaffold fills these in when you choose bun)
   - The Tauri CLI is a project dev dependency (`bun add -D @tauri-apps/cli`), so no global install is needed
-- [ ] **2.** Build the session reader, folder discovery, the 5-recent list, and the file watcher
+- [x] **2.** Build the session reader, folder discovery, the 5-recent list, and the file watcher
   - [x] Reader, folder discovery, 5-recent list, watcher
-  - [ ] Archive folder threads: X on hover, per-folder Archived list to restore (session files untouched; ids in `config.json`; the backend already filters `archived`)
-  - [ ] Chat mode: Chat/Code switch; chats run `pi --no-tools` in the app data `chat` folder with their own recent list (the backend already lists them as `chats`) and archive X
+  - [x] Archive folder threads: X on hover, per-folder Archived list to restore (session files untouched; ids in `config.json`; the backend already filters `archived`)
+  - [x] Chat mode: Chat/Code switch; chats run `pi --no-tools` in the app data `chat` folder with their own recent list (the backend already lists them as `chats`) and archive X
 - [x] **3.** Build the RPC process manager: spawn, prompt, stream, stop, and kill on exit
   - `src-tauri/src/rpc.rs`. Commands: `rpc_spawn {cwd, session?} -> tab`, `rpc_send {tab, cmd} -> response data` (id assigned and correlated in Rust; `extension_ui_response` resolves `null` at once), `rpc_kill {tab}` (closes stdin, SIGKILL after 2s). Stop a run with `rpc_send {type:"abort"}`
   - Events: `rpc {tab, msg}` (all non-correlated stdout records), `rpc-stderr {tab, line}`, `rpc-exit {tab, code}`

@@ -23,6 +23,7 @@ pub fn run() {
             sessions::open_folder,
             sessions::close_folder,
             sessions::star_folder,
+            sessions::archive_session,
             rpc::rpc_spawn,
             rpc::rpc_send,
             rpc::rpc_kill,

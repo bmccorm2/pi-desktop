@@ -20,6 +20,10 @@ pub fn app_dir(app: &AppHandle) -> PathBuf {
         .join("pi-desktop")
 }
 
+pub fn chat_dir(app: &AppHandle) -> String {
+    normalize(&app_dir(app).join("chat").to_string_lossy())
+}
+
 pub fn sessions_root() -> PathBuf {
     let agent = std::env::var("PI_CODING_AGENT_DIR")
         .ok()
@@ -248,6 +252,7 @@ pub struct Folder {
 pub struct Snapshot {
     folders: Vec<Folder>,
     chats: SessionList,
+    chat_dir: String,
 }
 
 fn list(
@@ -299,7 +304,11 @@ fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
     let chat_dir = normalize(&dir.join("chat").to_string_lossy());
     let chats = list(&chat_dir, &archived, &mut cache, &mut seen);
     cache.retain(|k, _| seen.contains(k));
-    Ok(Snapshot { folders, chats })
+    Ok(Snapshot {
+        folders,
+        chats,
+        chat_dir,
+    })
 }
 
 // ---------- commands ----------
@@ -337,6 +346,17 @@ pub fn star_folder(app: AppHandle, path: String, starred: bool) -> Result<(), St
             c.pinned.push(path)
         } else {
             c.open.push(path)
+        }
+    })
+}
+
+// Hides a session from its recent list (the file is untouched), or restores it.
+#[tauri::command]
+pub fn archive_session(app: AppHandle, id: String, archived: bool) -> Result<(), String> {
+    update_config(&app, |c| {
+        c.archived.retain(|a| *a != id);
+        if archived {
+            c.archived.push(id)
         }
     })
 }

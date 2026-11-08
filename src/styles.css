@@ -505,3 +505,52 @@ body {
   padding: 8px 12px;
   color: #ff7b72;
 }
+
+.mode-switch {
+  display: flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.mode-switch button {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.mode-switch button.on {
+  color: var(--text);
+  background: var(--bg-elev);
+}
+
+/* Archive/restore button replaces the age on hover. */
+.session .row-action {
+  display: none;
+  margin: -2px -5px -2px 0;
+  padding: 2px;
+}
+
+.session:hover .row-action {
+  display: block;
+}
+
+.session:hover .session-age {
+  display: none;
+}
+
+.archived-toggle {
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding-left: 28px;
+}
+
+.session.archived {
+  opacity: 0.7;
+}

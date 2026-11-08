@@ -1,16 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderClosed, FolderOpen, Plus, SquarePen, Star, createElement } from "lucide";
+import { ArchiveRestore, ChevronDown, ChevronRight, FolderClosed, FolderOpen, Plus, SquarePen, Star, X, createElement } from "lucide";
 import { openSession, sessionStates } from "./chat";
 import { el } from "./dom";
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number }
 interface SessionList { recent: Session[]; archived: Session[] }
 interface Folder extends SessionList { path: string; starred: boolean }
-interface Snapshot { folders: Folder[]; chats: SessionList }
+interface Snapshot { folders: Folder[]; chats: SessionList; chat_dir: string }
 
 const foldersEl = document.querySelector<HTMLElement>("#folders")!;
+const openBtn = document.querySelector<HTMLElement>("#open-folder")!;
+const newChatBtn = document.querySelector<HTMLElement>("#new-chat")!;
 
 function button(label: string | Node, title: string, onClick: () => Promise<unknown>) {
   const b = el("button", "icon-btn");
@@ -33,48 +35,83 @@ function ago(ms: number) {
 }
 
 const collapsed = new Set<string>(JSON.parse(localStorage.getItem("collapsed") ?? "[]"));
+const showArchived = new Set<string>(); // folder paths (or chat dir) with Archived expanded
+let last: Snapshot | undefined;
+let mode = localStorage.getItem("mode") === "chat" ? "chat" : "code";
+
+function sessionRow(s: Session, archived: boolean) {
+  const row = el("div", archived ? "session archived" : "session");
+  row.title = s.title;
+  row.dataset.id = s.id;
+  row.dataset.file = s.file;
+  row.append(el("span", "status"), el("span", "session-title", s.title), el("span", "session-age", ago(s.modified)));
+  row.append(
+    archived
+      ? button(createElement(ArchiveRestore, { class: "icon" }), "Restore", () => invoke("archive_session", { id: s.id, archived: false }))
+      : button(createElement(X, { class: "icon" }), "Archive", () => invoke("archive_session", { id: s.id, archived: true })),
+  );
+  row.lastElementChild!.classList.add("row-action");
+  row.onclick = () => openSession(s.cwd, s.file, s.title).catch(showError);
+  return row;
+}
+
+// Recent rows, then a collapsible Archived list.
+function sessionRows(key: string, list: SessionList, empty: string) {
+  const rows = list.recent.map((s) => sessionRow(s, false));
+  if (!rows.length) rows.push(el("div", "session empty-row", empty));
+  if (list.archived.length) {
+    const open = showArchived.has(key);
+    const toggle = el("div", "session archived-toggle");
+    toggle.append(createElement(open ? ChevronDown : ChevronRight, { class: "icon" }), el("span", "", `Archived (${list.archived.length})`));
+    toggle.onclick = () => {
+      if (!showArchived.delete(key)) showArchived.add(key);
+      if (last) render(last);
+    };
+    rows.push(toggle);
+    if (open) rows.push(...list.archived.map((s) => sessionRow(s, true)));
+  }
+  return rows;
+}
+
+function folderBox(f: Folder) {
+  const box = el("section", "folder");
+  const head = el("div", "folder-head");
+  head.title = f.path;
+  let folderIcon = createElement(FolderOpen);
+  const setCollapsed = (c: boolean) => {
+    box.classList.toggle("collapsed", c);
+    const next = createElement(c ? FolderClosed : FolderOpen, { class: "icon folder-icon" });
+    folderIcon.replaceWith(next);
+    folderIcon = next;
+  };
+  head.onclick = () => {
+    if (!collapsed.delete(f.path)) collapsed.add(f.path);
+    localStorage.setItem("collapsed", JSON.stringify([...collapsed]));
+    setCollapsed(collapsed.has(f.path));
+  };
+  head.append(
+    folderIcon,
+    el("span", "folder-name", f.path.split("/").pop() || f.path),
+    button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
+    button(createElement(Star, { class: f.starred ? "icon star on" : "icon star" }), f.starred ? "Unstar" : "Star", () =>
+      invoke("star_folder", { path: f.path, starred: !f.starred })),
+  );
+  if (!f.starred) head.append(button("×", "Close", () => invoke("close_folder", { path: f.path })));
+  setCollapsed(collapsed.has(f.path));
+  box.append(head, ...sessionRows(f.path, f, "No sessions"));
+  return box;
+}
 
 function render(snap: Snapshot) {
-  foldersEl.replaceChildren(
-    ...snap.folders.map((f) => {
-      const box = el("section", "folder");
-      const head = el("div", "folder-head");
-      head.title = f.path;
-      let folderIcon = createElement(FolderOpen);
-      const setCollapsed = (c: boolean) => {
-        box.classList.toggle("collapsed", c);
-        const next = createElement(c ? FolderClosed : FolderOpen, { class: "icon folder-icon" });
-        folderIcon.replaceWith(next);
-        folderIcon = next;
-      };
-      head.onclick = () => {
-        if (!collapsed.delete(f.path)) collapsed.add(f.path);
-        localStorage.setItem("collapsed", JSON.stringify([...collapsed]));
-        setCollapsed(collapsed.has(f.path));
-      };
-      head.append(
-        folderIcon,
-        el("span", "folder-name", f.path.split("/").pop() || f.path),
-        button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
-        button(createElement(Star, { class: f.starred ? "icon star on" : "icon star" }), f.starred ? "Unstar" : "Star", () =>
-          invoke("star_folder", { path: f.path, starred: !f.starred })),
-      );
-      if (!f.starred) head.append(button("×", "Close", () => invoke("close_folder", { path: f.path })));
-      setCollapsed(collapsed.has(f.path));
-      box.append(head);
-      for (const s of f.recent) {
-        const row = el("div", "session");
-        row.title = s.title;
-        row.dataset.id = s.id;
-        row.dataset.file = s.file;
-        row.append(el("span", "status"), el("span", "session-title", s.title), el("span", "session-age", ago(s.modified)));
-        row.onclick = () => openSession(s.cwd, s.file, s.title).catch(showError);
-        box.append(row);
-      }
-      if (!f.recent.length) box.append(el("div", "session empty-row", "No sessions"));
-      return box;
-    }),
-  );
+  last = snap;
+  document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  openBtn.hidden = mode !== "code";
+  newChatBtn.hidden = mode !== "chat";
+  if (mode === "chat") {
+    const box = el("section", "folder chats");
+    box.append(...sessionRows(snap.chat_dir, snap.chats, "No chats"));
+    foldersEl.replaceChildren(box);
+  } else foldersEl.replaceChildren(...snap.folders.map(folderBox));
   applyStates();
 }
 
@@ -113,7 +150,6 @@ async function refresh() {
   }
 }
 
-const openBtn = document.querySelector("#open-folder")!;
 openBtn.append(createElement(Plus, { class: "icon" }));
 openBtn.addEventListener("click", async () => {
   const path = await open({ directory: true });
@@ -122,6 +158,17 @@ openBtn.addEventListener("click", async () => {
     refresh();
   }
 });
+
+newChatBtn.append(createElement(SquarePen, { class: "icon" }));
+newChatBtn.addEventListener("click", () => last && openSession(last.chat_dir).catch(showError));
+
+document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) =>
+  b.addEventListener("click", () => {
+    mode = b.dataset.mode!;
+    localStorage.setItem("mode", mode);
+    if (last) render(last);
+  }),
+);
 
 listen("sessions-changed", refresh);
 refresh();
