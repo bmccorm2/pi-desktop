@@ -20,6 +20,7 @@
   font-size: 13px;
   color: var(--text);
   background: var(--bg);
+  -webkit-text-size-adjust: 100%;
 }
 
 * {
@@ -36,6 +37,7 @@ body {
 #app {
   display: flex;
   height: 100vh;
+  height: 100dvh; /* mobile Safari: excludes the browser toolbars */
 }
 
 #sidebar {
@@ -99,13 +101,25 @@ body.resizing {
   flex-direction: column;
 }
 
-#tabs {
+.topbar {
   display: flex;
   height: 36px;
   flex-shrink: 0;
-  overflow-x: auto;
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border);
+}
+
+#tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/* Sidebar drawer toggle and backdrop: narrow screens only. */
+#nav-btn,
+#nav-backdrop {
+  display: none;
 }
 
 .tab {
@@ -503,6 +517,10 @@ body.resizing {
   cursor: text;
 }
 
+.prompt-actions {
+  display: none;
+}
+
 .prompt-box:focus-within {
   border-color: var(--accent);
 }
@@ -821,6 +839,7 @@ body.resizing {
 
 dialog.settings {
   width: 420px;
+  max-width: calc(100vw - 24px);
   padding: 0;
   color: var(--text);
   background: var(--bg-sidebar);
@@ -1010,6 +1029,7 @@ dialog.settings::backdrop {
 /* Model / thinking-level picker (Cmd+L, /model, /thinking). */
 dialog.picker {
   width: 480px;
+  max-width: calc(100vw - 24px);
   margin: 12vh auto auto;
   padding: 0;
   color: var(--text);
@@ -1148,4 +1168,183 @@ dialog.picker::backdrop {
 .web-denied {
   padding: 40px;
   color: var(--text-dim);
+}
+
+/* Phones (e.g. iPhone 13 mini, 375px): sidebar becomes a drawer, roomier touch targets. */
+@media (max-width: 700px) {
+  #sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: min(85vw, 320px) !important; /* ignore the desktop drag width */
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+
+  body.nav-open #sidebar {
+    transform: none;
+    box-shadow: 0 0 24px rgb(0 0 0 / 0.5);
+  }
+
+  body.nav-open #nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    background: rgb(0 0 0 / 0.5);
+  }
+
+  .sidebar-resizer {
+    display: none;
+  }
+
+  .topbar {
+    height: 44px;
+  }
+
+  #nav-btn {
+    display: block;
+    flex-shrink: 0;
+    padding: 0 14px;
+    border-radius: 0;
+    border-right: 1px solid var(--border);
+  }
+
+  #nav-btn .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .tab-label {
+    max-width: 140px;
+  }
+
+  .tab-close {
+    padding: 8px 10px;
+  }
+
+  .icon-btn {
+    padding: 6px 8px;
+  }
+
+  .folder-head {
+    padding: 6px 8px 6px 12px;
+  }
+
+  .session {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+
+  .log {
+    padding: 12px;
+  }
+
+  .summary {
+    padding: 6px 12px;
+  }
+
+  .composer {
+    padding: 8px 10px 10px;
+  }
+
+  .slash-hints {
+    left: 10px;
+    right: 10px;
+  }
+
+  /* 16px keeps iOS from zooming in when a field gets focus. */
+  input,
+  textarea,
+  .prompt {
+    font-size: 16px;
+  }
+
+  /* Send (and Stop while a run is going) inside the prompt box, bottom right. */
+  .prompt-box {
+    position: relative;
+  }
+
+  .prompt-box .prompt {
+    padding-right: 48px;
+  }
+
+  .pane:not([data-state="idle"]) .prompt-box .prompt {
+    padding-right: 90px;
+  }
+
+  .prompt-actions {
+    display: flex;
+    gap: 6px;
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+  }
+
+  .prompt-actions .icon-btn {
+    padding: 8px;
+    border: 1px solid var(--border);
+  }
+
+  .prompt-actions .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .prompt-actions .send-btn {
+    color: var(--text);
+    background: var(--accent);
+  }
+
+  .prompt-actions .stop-btn {
+    display: none;
+    color: var(--error);
+    background: var(--bg);
+  }
+
+  .pane:not([data-state="idle"]) .stop-btn {
+    display: block;
+  }
+
+  .stop-btn .icon {
+    fill: currentColor;
+  }
+
+  .footer {
+    gap: 10px;
+    padding: 4px 12px;
+    font-size: 11px;
+  }
+
+  .footer-cwd {
+    display: none; /* the folder is in the drawer */
+  }
+
+  .footer-model {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+  }
+
+  .md {
+    overflow-wrap: break-word;
+  }
+
+  .md table {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .toast {
+    max-width: calc(100vw - 32px);
+  }
+}
+
+/* Touch screens have no hover: keep the archive button visible (a hover swap would eat the first tap). */
+@media (hover: none) {
+  .session .row-action {
+    display: block;
+  }
 }

@@ -254,6 +254,18 @@ resizer.addEventListener("dblclick", () => {
   localStorage.removeItem("sidebarWidth");
 });
 
+// Narrow screens (phones): the sidebar is a drawer opened from the top bar; opening a thread closes it.
+const navBtn = document.querySelector<HTMLElement>("#nav-btn")!;
+navBtn.append(createElement(Menu, { class: "icon" }));
+const setNav = (open: boolean) => document.body.classList.toggle("nav-open", open);
+navBtn.onclick = () => setNav(!document.body.classList.contains("nav-open"));
+document.querySelector<HTMLElement>("#nav-backdrop")!.onclick = () => setNav(false);
+sidebar.addEventListener("click", (e) => {
+  const t = e.target as Element;
+  if (t.closest(".row-action")) return; // archive/restore stays in the drawer
+  if (t.closest(".session[data-file], #new-chat, [title='New session']")) setNav(false);
+}, true); // capture: row buttons stop propagation
+
 listen("sessions-changed", refresh);
 refresh();
 attachTabs().catch(console.error);

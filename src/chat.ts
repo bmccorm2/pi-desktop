@@ -1,7 +1,7 @@
 // Chat tabs: one `pi --mode rpc` process per tab, prompt input, streamed output.
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
-import { Check, Copy, createElement, Info } from "lucide";
+import { ArrowUp, Check, Copy, createElement, Info, Square } from "lucide";
 import { marked } from "marked";
 import { el } from "./dom";
 import { held, matches } from "./keys";
@@ -280,7 +280,20 @@ class ChatTab {
     this.attach.hidden = this.summary.hidden = true;
     const composer = el("div", "composer");
     const box = el("div", "prompt-box"); // pasted images sit inside the box, above the text
-    box.append(this.attach, this.input);
+    // Send and Stop buttons for phones (no Enter/Esc keys to rely on); CSS shows them only on narrow screens.
+    const actions = el("div", "prompt-actions");
+    const action = (cls: string, title: string, icon: typeof Square, run: () => void) => {
+      const b = el("button", `icon-btn ${cls}`);
+      b.type = "button";
+      b.title = title;
+      b.append(createElement(icon, { class: "icon" }));
+      b.onpointerdown = (ev) => ev.preventDefault(); // keep the prompt focused, so the keyboard stays up
+      b.onclick = run;
+      actions.append(b);
+    };
+    action("stop-btn", "Stop", Square, () => this.abort());
+    action("send-btn", "Send", ArrowUp, () => this.send());
+    box.append(this.attach, this.input, actions);
     box.onclick = (ev) => ev.target === box && this.input.focus();
     composer.append(this.hints, box);
     this.footer.append(this.fTimer, this.fStats, this.fCwd, this.fModel);
@@ -401,7 +414,7 @@ class ChatTab {
   updateState() {
     const s = this.state;
     if (this.btn.dataset.state === s) return;
-    this.btn.dataset.state = s;
+    this.btn.dataset.state = this.pane.dataset.state = s;
     this.status.title = STATE_LABEL[s];
     stateChanged();
   }
