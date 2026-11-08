@@ -13,24 +13,6 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 - **Concurrency**: Several sessions can run at once, with one tab per session
 - **Extras**: A tray icon, autostart, a global hotkey, a model picker, cost/tokens, and session rename/delete are out of scope for v1.
 
-## v1 features
-
-- [x] Dark theme
-- [x] Folder sidebar showing starred and opened folders, with Open/Close buttons
-- [x] The 5 most recent sessions per folder, titled by first prompt
-- [ ] Opening a saved thread shows a one-line AI summary of what the user asked for above the log: the saved one at once, refreshed in the background if the thread changed; cached in `thread-summaries-v4.json`
-- [x] A new session in a folder
-- [x] Resuming a session from the recent list
-- [ ] Archiving a folder thread (X on hover); a per-folder Archived list restores it. Session files are untouched; archived ids live in `config.json`
-- [x] A tab per running session with prompt input and streamed output
-- [x] A per-session status animation for running, idle, and needs-input states
-- [ ] A Dock icon badge while any session is running or needs input (no bouncing)
-- [ ] A toast notification when a session finishes or needs input; clicking it focuses that tab
-- [ ] Settings dialog (gear, bottom-left) with a Notifications group: Allow toast notifications and Badge Dock icon when done (localStorage); the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
-- [ ] Chat mode: a Chat/Code switch; chats run `pi --no-tools` in the app data folder (`chat` subfolder) with their own recent list; an X on hover archives a chat
-- [ ] Keyboard shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order (Cmd+Tab is the OS app switcher), Cmd+N opens a new thread like the active tab, Cmd+L opens the model picker, Cmd+W closes the tab, Cmd+Shift+X archives and closes the thread (Cmd+X is Cut), Shift+Tab in the prompt cycles the thinking level, Up/Down in the prompt recall earlier prompts, Ctrl+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
-- [ ] Settings lists the keyboard shortcuts and lets each be rebound (Restore defaults resets them)
-
 ## Technical notes
 
 - **Session reader**: Parse the session JSONL header for `cwd`/id/timestamp, and use the first `message` entry with role `user` as the title. Cache by file mtime and use `notify` to watch for changes.
@@ -60,15 +42,15 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Dialog `extension_ui_request`s render inline (select/confirm/input/editor + Cancel); `notify` shows as a note
 - [x] **5.** Add per-session state and animations
   - `ChatTab.state`: needs-input while any dialog is unanswered, else running between `agent_start`/`agent_settled`, else idle. Shown as `data-state` on the tab and its sidebar row (spinner / pulsing amber dot / nothing); `sessionStates()` + the `tab-state` document event keep the sidebar in sync
-- [ ] **6.** Add the Dock badge
-- [ ] **7.** Add toast notifications that focus the tab when clicked
+- [ ] **6.** Add the Dock badge while any session is running or needs input (no bouncing)
+- [ ] **7.** Add toast notifications when a session finishes or needs input; clicking one focuses that tab
 - [ ] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
 - [ ] **9.** Support pi slash commands in the prompt box (`/model`, `/thinking`, `/new`, `/name`, `/session`, `/compact`, `/clone`, `/copy`, `/export`, `/quit`), mapped to their RPC commands; extension/template/skill commands pass through as prompts; TUI-only ones (`/tree`, `/fork`, `/settings`, ...) show a note
-- [ ] **10.** Settings dialog (gear, bottom-left) with the Notifications group: Allow toast notifications, Badge Dock icon when done (localStorage)
-- [ ] **11.** Archive folder threads: X on hover, per-folder Archived list to restore (ids in `config.json`; the backend already filters `archived`)
+- [ ] **10.** Settings dialog (gear, bottom-left) with the Notifications group: Allow toast notifications, Badge Dock icon when done (localStorage); with the latter on, the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
+- [ ] **11.** Archive folder threads: X on hover, per-folder Archived list to restore (session files untouched; ids in `config.json`; the backend already filters `archived`)
 - [ ] **12.** Chat mode: Chat/Code switch; chats run `pi --no-tools` in the app data `chat` folder with their own recent list and archive X
-- [ ] **13.** One-line AI summary above a saved thread's log, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
-- [ ] **14.** Keyboard shortcuts (see the v1 feature list)
+- [ ] **13.** One-line AI summary of what the user asked for, above a saved thread's log: the saved one shows at once, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
+- [ ] **14.** Keyboard shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order (Cmd+Tab is the OS app switcher), Cmd+N opens a new thread like the active tab, Cmd+L opens the model picker, Cmd+W closes the tab, Cmd+Shift+X archives and closes the thread (Cmd+X is Cut), Shift+Tab in the prompt cycles the thinking level, Up/Down in the prompt recall earlier prompts, Ctrl+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
 - [ ] **15.** Settings lists the keyboard shortcuts and lets each be rebound, with Restore defaults
 - [ ] **16.** Package the app as an installable bundle
 - [ ] **17.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
