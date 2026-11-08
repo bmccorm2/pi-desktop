@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderClosed, FolderOpen, Plus, Star, createElement } from "lucide";
+import { FolderClosed, FolderOpen, Plus, SquarePen, Star, createElement } from "lucide";
+import { openSession } from "./chat";
+import { el } from "./dom";
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number }
 interface SessionList { recent: Session[]; archived: Session[] }
@@ -9,13 +11,6 @@ interface Folder extends SessionList { path: string; starred: boolean }
 interface Snapshot { folders: Folder[]; chats: SessionList }
 
 const foldersEl = document.querySelector<HTMLElement>("#folders")!;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  e.className = cls;
-  e.textContent = text;
-  return e;
-}
 
 function button(label: string | Node, title: string, onClick: () => Promise<unknown>) {
   const b = el("button", "icon-btn");
@@ -60,6 +55,7 @@ function render(snap: Snapshot) {
       head.append(
         folderIcon,
         el("span", "folder-name", f.path.split("/").pop() || f.path),
+        button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
         button(createElement(Star, { class: f.starred ? "icon star on" : "icon star" }), f.starred ? "Unstar" : "Star", () =>
           invoke("star_folder", { path: f.path, starred: !f.starred })),
       );
@@ -71,6 +67,7 @@ function render(snap: Snapshot) {
         row.title = s.title;
         row.dataset.id = s.id;
         row.append(el("span", "session-title", s.title), el("span", "session-age", ago(s.modified)));
+        row.onclick = () => openSession(s.cwd, s.file, s.title).catch(showError);
         box.append(row);
       }
       if (!f.recent.length) box.append(el("div", "session empty-row", "No sessions"));

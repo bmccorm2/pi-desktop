@@ -54,7 +54,10 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - `src-tauri/src/rpc.rs`. Commands: `rpc_spawn {cwd, session?} -> tab`, `rpc_send {tab, cmd} -> response data` (id assigned and correlated in Rust; `extension_ui_response` resolves `null` at once), `rpc_kill {tab}` (closes stdin, SIGKILL after 2s). Stop a run with `rpc_send {type:"abort"}`
   - Events: `rpc {tab, msg}` (all non-correlated stdout records), `rpc-stderr {tab, line}`, `rpc-exit {tab, code}`
   - Children get the login shell's PATH (Finder-launched apps lack `~/.bun/bin` and `node`); `PI_BIN` overrides the `pi` binary
-- [ ] **4.** Build the chat tab UI: input box and streamed messages/tool output
+- [x] **4.** Build the chat tab UI: input box and streamed messages/tool output
+  - `src/chat.ts`: `openSession(cwd, file?)` spawns a tab (or focuses the one already open for `file`), loads history with `get_messages`, then renders `rpc` events live. Sidebar: click a recent session to resume, pen icon for a new session
+  - Enter sends (steers while running), Shift+Enter is a newline; the button becomes Stop (`abort`) while running with an empty prompt
+  - Dialog `extension_ui_request`s render inline (select/confirm/input/editor + Cancel); `notify` shows as a note
 - [ ] **5.** Add per-session state and animations
 - [ ] **6.** Add the Dock badge
 - [ ] **7.** Add toast notifications that focus the tab when clicked
@@ -71,4 +74,4 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 ## Open questions (resolve during the build)
 
 - [x] Find which RPC events reliably mark run start/end: `agent_start` → `agent_settled` (confirmed in `rpc::tests::prompt_streams_until_settled`)
-- [ ] Render markdown in assistant replies: `marked` + `DOMPurify`; images are dropped; http(s)/mailto links open in the system browser
+- [x] Render markdown in assistant replies: `marked` + `DOMPurify`; images are dropped; http(s)/mailto links open in the system browser
