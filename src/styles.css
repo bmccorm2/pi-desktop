@@ -295,7 +295,11 @@ body.resizing {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px 36px 8px 10px;
-  overflow-x: auto;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  /* Show at most 5 lines; longer blocks scroll. 18px border + padding. */
+  max-height: calc(5 * 1.5em + 18px);
 }
 
 .md pre code {
@@ -748,8 +752,8 @@ body.resizing {
 /* The active tab's thread. */
 .session.current {
   color: var(--text);
-  background: var(--bg-elev);
-  box-shadow: inset 2px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  box-shadow: inset 3px 0 var(--accent);
 }
 
 .session-age {

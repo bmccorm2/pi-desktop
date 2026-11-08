@@ -266,7 +266,11 @@ pub struct Info {
 #[tauri::command]
 pub fn web_info(web: tauri::State<Web>) -> Info {
     Info {
-        url: format!("http://127.0.0.1:{}/#token={}", web.port, web.token),
+        // Prefer the first extra host (e.g. Tailscale Serve, HTTPS) over loopback.
+        url: match web.hosts.first() {
+            Some(h) => format!("https://{h}/#token={}", web.token),
+            None => format!("http://127.0.0.1:{}/#token={}", web.port, web.token),
+        },
         error: web.error.lock().unwrap().clone(),
     }
 }

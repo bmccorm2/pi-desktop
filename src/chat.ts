@@ -330,7 +330,7 @@ class ChatTab {
   showModel(st: Msg) {
     this.model = st.model;
     this.thinkingLevel = st.thinkingLevel;
-    this.fModel.textContent = st.model ? `${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}` : "no model";
+    this.fModel.textContent = st.model ? `(${st.model.provider}) ${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}` : "no model";
   }
 
   refreshModel() {
