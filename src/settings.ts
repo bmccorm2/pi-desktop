@@ -2,8 +2,9 @@
 import { Settings, X, createElement } from "lucide";
 import { el } from "./dom";
 import { ACTIONS, type Action, combo, isModifier, keys, label, resetKeys, setKey, syncMenu } from "./keys";
+import { TAURI, invoke, openUrl } from "./transport";
 
-const DEFAULTS = { badgeDone: true, toasts: true };
+const DEFAULTS = { badgeDone: true, toasts: true, sound: true };
 type Key = keyof typeof DEFAULTS;
 
 export const settings: typeof DEFAULTS = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") };
@@ -74,6 +75,36 @@ const shortcuts = group("Keyboard shortcuts", ...(Object.keys(ACTIONS) as Action
 shortcuts.append(el("div", "setting-hint", "⌃W also closes the tab; Shift+Enter adds a new line; ⌘V pastes a screenshot."));
 showKeys();
 
+// Web access (app only): the browser link (token in its fragment).
+const webLink = el("input", "web-link");
+webLink.readOnly = true;
+webLink.onfocus = () => webLink.select();
+const webCopy = el("button", "btn", "Copy");
+webCopy.type = "button";
+webCopy.onclick = () =>
+  navigator.clipboard.writeText(webLink.value).then(() => {
+    webCopy.textContent = "Copied";
+    setTimeout(() => (webCopy.textContent = "Copy"), 1200);
+  }, console.warn);
+const webOpen = el("button", "btn", "Open");
+webOpen.type = "button";
+webOpen.onclick = () => openUrl(webLink.value).catch(console.warn);
+const webRow = el("div", "web-row");
+webRow.append(webLink, webCopy, webOpen);
+const webError = el("div", "setting-hint web-error");
+const webGroup = group(
+  "Web access",
+  el("div", "setting-hint", "Use pi-desktop from a browser while the app runs. Anyone with this link can run commands on this Mac."),
+  webRow,
+  webError,
+);
+function loadWeb() {
+  invoke<{ url: string; error?: string }>("web_info").then((w) => {
+    webLink.value = w.url;
+    webError.textContent = w.error ?? "";
+  }, (e) => (webError.textContent = String(e)));
+}
+
 const dialog = el("dialog", "settings");
 const close = el("button", "icon-btn");
 close.type = "button";
@@ -88,8 +119,15 @@ body.append(
   group(
     "Notifications",
     toggle("toasts", "Allow toast notifications", "When a session finishes or needs input in the background; click to open it"),
-    toggle("badgeDone", "Badge Dock icon when done", "When a session finishes while the window is in the background"),
+    // A browser has no Dock badge, and its notifications use the system sound setting.
+    ...(TAURI
+      ? [
+          toggle("sound", "Play sound", "With system notifications while the window is in the background"),
+          toggle("badgeDone", "Badge Dock icon when done", "When a session finishes while the window is in the background"),
+        ]
+      : []),
   ),
+  ...(TAURI ? [webGroup] : []),
   shortcuts,
 );
 dialog.append(body);
@@ -99,5 +137,8 @@ document.body.append(dialog);
 
 const gear = document.querySelector<HTMLElement>("#settings-btn")!;
 gear.append(createElement(Settings, { class: "icon" }));
-export const openSettings = () => dialog.showModal();
+export const openSettings = () => {
+  if (TAURI) loadWeb();
+  dialog.showModal();
+};
 gear.onclick = openSettings;

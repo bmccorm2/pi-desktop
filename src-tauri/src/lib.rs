@@ -2,6 +2,7 @@ mod notify;
 mod rpc;
 mod sessions;
 mod summary;
+mod web;
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{Emitter, Manager};
@@ -10,7 +11,7 @@ use tauri::{Emitter, Manager};
 const TAB_ITEMS: [(&str, &str, &str); 3] = [
     ("new-thread", "New Thread", "CmdOrCtrl+N"),
     ("close-tab", "Close Tab", "CmdOrCtrl+W"),
-    ("archive-thread", "Archive Thread", "CmdOrCtrl+Shift+X"),
+    ("archive-thread", "Archive Thread", "CmdOrCtrl+X"),
 ];
 
 // Handles to the TAB_ITEMS menu items, so the frontend can rebind their shortcuts.
@@ -23,16 +24,18 @@ fn set_accelerator(menu: tauri::State<TabMenu>, id: String, accel: Option<String
     item.set_accelerator(accel).map_err(|e| e.to_string())
 }
 
-// Default menu, but Cmd+W closes the active tab instead of the (only) window.
+// Default menu, but Cmd+W closes the active tab instead of the (only) window, and Cmd+X archives
+// the thread instead of cutting (Cut is removed).
 fn menu(app: &tauri::AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TabMenu)> {
     let menu = Menu::default(app)?;
     let mut items = Vec::new();
     let close_window = PredefinedMenuItem::close_window(app, None)?.text()?;
+    let cut = PredefinedMenuItem::cut(app, None)?.text()?;
     for kind in menu.items()? {
         let MenuItemKind::Submenu(sub) = kind else { continue };
         for item in sub.items()? {
             if let MenuItemKind::Predefined(p) = &item
-                && p.text()? == close_window
+                && [&close_window, &cut].contains(&&p.text()?)
             {
                 sub.remove(p)?;
             }
@@ -49,14 +52,18 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TabMenu)> {
 }
 
 // Current git branch of `cwd` for the chat footer; None outside a repo or on a detached HEAD.
+// Reads `.git/HEAD` (or a worktree's `gitdir:`) instead of spawning git.
 #[tauri::command(async)]
 fn git_branch(cwd: String) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .args(["-C", &cwd, "branch", "--show-current"])
-        .output()
-        .ok()?;
-    let b = String::from_utf8(out.stdout).ok()?.trim().to_string();
-    (out.status.success() && !b.is_empty()).then_some(b)
+    let dot = std::path::Path::new(&cwd).ancestors().map(|d| d.join(".git")).find(|g| g.exists())?;
+    let git = if dot.is_dir() {
+        dot
+    } else {
+        let s = std::fs::read_to_string(&dot).ok()?;
+        dot.parent()?.join(s.strip_prefix("gitdir:")?.trim())
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    head.trim().strip_prefix("ref: refs/heads/").map(Into::into)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -75,6 +82,13 @@ pub fn run() {
             app.manage(rpc::Rpc::new(move |ev, payload| {
                 let _ = handle.emit(ev, payload);
             }));
+            match web::Web::load(app.handle()) {
+                Ok(w) => {
+                    app.manage(w);
+                    web::start(app.handle());
+                }
+                Err(e) => eprintln!("web access off: {e}"),
+            }
             Ok(())
         })
         .on_menu_event(|app, ev| {
@@ -92,6 +106,8 @@ pub fn run() {
             rpc::rpc_spawn,
             rpc::rpc_send,
             rpc::rpc_kill,
+            rpc::rpc_tabs,
+            web::web_info,
             notify::notify,
             set_accelerator,
             summary::summary_get,
@@ -105,4 +121,16 @@ pub fn run() {
                 app.state::<rpc::Rpc>().shutdown();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn git_branch_matches_git() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let out = std::process::Command::new("git").args(["-C", dir, "branch", "--show-current"]).output().unwrap();
+        let want = String::from_utf8(out.stdout).unwrap().trim().to_string();
+        assert_eq!(super::git_branch(dir.into()), (!want.is_empty()).then_some(want));
+        assert_eq!(super::git_branch("/".into()), None);
+    }
 }

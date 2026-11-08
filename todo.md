@@ -51,11 +51,13 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 - [x] **6.** Add the Dock badge for unread agent responses (no bouncing)
   - Settings dialog (gear, bottom-left) with a Notifications group; Badge Dock icon when done (localStorage): the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
   - `src/badge.ts`: the badge counts tabs that finished while unfocused (on by default); `src/settings.ts` holds `settings` (localStorage `settings`, `settings-changed` document event) and the dialog
-- [ ] **7.** Add toast notifications when a session finishes or needs input; clicking one focuses that tab
-  - Settings → Notifications: Allow toast notifications (localStorage, on by default)
+- [x] **7.** Add toast notifications when a session finishes or needs input; clicking one focuses that tab
+  - Settings → Notifications: Allow toast notifications and Play sound (localStorage, both on by default; sound is the macOS default and only plays with native notifications)
   - `src/toast.ts`: window unfocused → native notification (`notify {tab, title, body}` in `src-tauri/src/notify.rs`, `mac-notification-sys` with wait-for-click on a thread; a click focuses the window and emits `notification-click {tab}`); window focused but another tab active → in-app toast bottom-right (6s, click focuses the tab)
   - Dev builds send as Terminal (unbundled binary has no bundle id), so a click there also activates Terminal
-  - **Blocked**: native notifications never show from the app (in-app toasts untested). The same crate works from a standalone binary on macOS 27. Logs show `set_application` succeeds and then `send()` blocks forever, which suggests the delivery callback never fires. Suspect the background-thread wait path inside the Tauri/NSApp run loop. Next: try sending `asynchronous(true)` on the main thread (`run_on_main_thread`); if that works, track clicks another way
+  - Not a code bug: usernoted gets each notification but doesn't show it (`log show --predicate 'process == "usernoted"'`). The log shows `authorizationStatus: Denied` for Terminal and an active Focus (`interruptionSuppression: delay`). `send()` blocking is expected: with wait-for-click it returns only on click, or once the notification leaves Notification Center
+  - [x] Verify in dev with Terminal notifications allowed and Focus off; verify in-app toasts
+  - [ ] Bundled build (m10) asks for permission under its own id; verify there
 - [x] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
   - `src/styles.css` `:root` vars: bg `#1f2227`, panel `#282b32`, border `#393d47`, text `#ffffff`/`#9c9ea3`, accent/warn Tangerine `#f06c00`, running spinner Iris `#00b9e4`, error `#eb9e9b`/`#d63d36`
   - Open Sans bundled via `@fontsource-variable/open-sans` (`@import` in `styles.css`; no network)
@@ -66,12 +68,17 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Settings lists the keyboard shortcuts (m4 and this one) and lets each be rebound, with Restore defaults
   - `src/keys.ts`: combos are `Ctrl+Alt+Shift+Cmd+<KeyboardEvent.code>` (localStorage `keys`), also valid menu accelerators; New/Close/Archive stay native menu items, rebound via `set_accelerator` (menu shortcuts are off while recording). Ctrl+W stays a fixed alias for Close tab
 - [ ] **10.** Package the app as an installable bundle
-- [ ] **11.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
+- [x] **11.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
   - 11.1 An `axum` HTTP + WebSocket server in the Rust backend (`web.rs`, port 8765 in `web.json`) serves the built UI through Tauri's asset resolver, exposes the browser-safe commands as `POST /api/<command>`, and pushes `rpc`, `rpc-exit`, `rpc-stderr`, and `sessions-changed` over `/ws`
   - 11.2 `src/transport.ts`: Tauri `invoke`/`listen` when `window.__TAURI_INTERNALS__` exists, otherwise fetch/WebSocket
   - 11.3 A browser attaches to running tabs: `rpc_tabs` lists them, and history comes from `get_messages` rather than a replay buffer (bounded memory, and it includes history from before the process started); a message already streaming shows from the next delta
   - 11.4 Web fallbacks: browser notifications instead of toasts, no Dock badge or sound setting, a typed path (`add_folder`) instead of the folder dialog, no Open in VS Code
-  - 11.5 Security: binds `127.0.0.1` only; a 256-bit bearer token (in the link's URL fragment, kept in localStorage) is required on every API and socket call; Origin must match Host; non-loopback Host or `X-Forwarded-Host` is rejected unless Settings → Allow remote access (through a TLS tunnel) is on
+  - 11.5 Security: binds `127.0.0.1` only; a 256-bit bearer token (in the link's URL fragment, kept in localStorage) is required on every API and socket call; Origin must match Host; a Host or `X-Forwarded-Host` that isn't loopback or listed in `web.json` `hosts` is rejected (no remote-access switch)
+  - Done: `src-tauri/src/web.rs` (`web.json`: `port`, `token`, `hosts` = extra accepted host names such as `cave.tailaea63c.ts.net`; mode 600; desktop-only `web_info`), `rpc_tabs` in `rpc.rs`, config changes emit `sessions-changed` so every window refreshes. Socket token goes in `/ws?token=`; a dropped socket reconnects and reloads the page to resync
+  - Both windows share processes: closing a tab anywhere kills it (the other shows "pi exited"); a dialog answered in one window stays open in the other. Each window only shows tabs it opened or found at load. Menu shortcuts (new/close/archive) are keydown in the browser, which may keep Cmd+N/Cmd+W
+  - Dev builds serve `dist/` (Tauri's resolver reads `frontendDist` when `devUrl` is set): run `bun run build` first
+  - [x] Verified in Chrome: link → token stored and stripped, folders, new session, streamed reply, reload re-attaches with history, bad token → notice; curl: rebinding Host 403, no Origin 403, no token 401, `..` 404, `notify` not exposed
+  - [x] Verify Settings → Web access (link, Copy/Open) in `bun run tauri dev`
 
 ## Open questions (resolve during the build)
 

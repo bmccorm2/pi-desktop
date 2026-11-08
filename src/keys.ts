@@ -1,6 +1,6 @@
 // Rebindable keyboard shortcuts (localStorage `keys`). A combo is "Ctrl+Alt+Shift+Cmd+<KeyboardEvent.code>"
 // (modifiers in that order), which is also a valid Tauri menu accelerator.
-import { invoke } from "@tauri-apps/api/core";
+import { TAURI, invoke } from "./transport";
 
 export const ACTIONS = {
   send: ["Send prompt (steers while running)", "Enter"],
@@ -14,7 +14,7 @@ export const ACTIONS = {
   prevTab: ["Previous tab (recent order)", "Ctrl+Shift+Tab"],
   "new-thread": ["New thread", "Cmd+KeyN"],
   "close-tab": ["Close tab", "Cmd+KeyW"],
-  "archive-thread": ["Archive thread and close tab", "Cmd+Shift+KeyX"],
+  "archive-thread": ["Archive thread and close tab", "Cmd+KeyX"],
 } as const;
 export type Action = keyof typeof ACTIONS;
 
@@ -23,6 +23,7 @@ const MENU: Action[] = ["new-thread", "close-tab", "archive-thread"];
 
 const defaults = () => Object.fromEntries(Object.entries(ACTIONS).map(([a, [, k]]) => [a, k])) as Record<Action, string>;
 export const keys: Record<Action, string> = { ...defaults(), ...JSON.parse(localStorage.getItem("keys") ?? "{}") };
+if (keys["archive-thread"] === "Cmd+Shift+KeyX") keys["archive-thread"] = "Cmd+KeyX"; // old default, saved with any rebind
 
 export function combo(ev: KeyboardEvent) {
   const mods = [ev.ctrlKey && "Ctrl", ev.altKey && "Alt", ev.shiftKey && "Shift", ev.metaKey && "Cmd"].filter(Boolean);
@@ -50,6 +51,7 @@ export function label(c: string) {
 
 /** Pushes menu shortcuts to the native menu; `off` clears them (while recording a new combo). */
 export function syncMenu(off = false) {
+  if (!TAURI) return; // no native menu in a browser; chat.ts handles these keys
   for (const id of MENU) invoke("set_accelerator", { id, accel: off ? null : keys[id] || null }).catch(console.warn);
 }
 

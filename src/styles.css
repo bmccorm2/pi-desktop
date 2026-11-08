@@ -232,7 +232,6 @@ body.resizing {
   border-radius: 6px;
   background: color-mix(in srgb, var(--accent) 18%, var(--bg));
   font-size: 14px;
-  font-weight: 600;
 }
 
 .user-text {
@@ -400,6 +399,14 @@ body.resizing {
   display: none;
 }
 
+.queued {
+  margin-top: 10px;
+}
+
+.queued:empty {
+  display: none;
+}
+
 .note {
   font-size: 12px;
   color: var(--text-dim);
@@ -446,7 +453,7 @@ body.resizing {
   font-size: 12px;
   color: #bfdbfe;
   background: #172554;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 2px solid #2563eb; /* a hard edge the log scrolls under */
 }
 
 .summary[hidden] {
@@ -526,7 +533,7 @@ body.resizing {
   padding: 6px 20px;
   border-top: 1px solid var(--border);
   font-family: ui-monospace, Menlo, monospace;
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--text-dim);
   white-space: nowrap;
 }
@@ -625,6 +632,7 @@ body.resizing {
 }
 
 .star.on {
+  color: #f28500; /* tangerine */
   fill: currentColor;
 }
 
@@ -697,7 +705,7 @@ body.resizing {
   gap: 8px;
   position: relative;
   padding: 3px 12px 3px 44px;
-  color: var(--text-dim);
+  color: #6b6e75; /* dimmer than --text-dim, so running and current threads stand out */
   white-space: nowrap;
   cursor: pointer;
 }
@@ -712,6 +720,18 @@ body.resizing {
 .session:hover {
   color: var(--text);
   background: var(--bg-elev);
+}
+
+/* In progress. */
+.session[data-state="running"] {
+  color: var(--text);
+}
+
+/* The active tab's thread. */
+.session.current {
+  color: var(--text);
+  background: var(--bg-elev);
+  box-shadow: inset 2px 0 var(--accent);
 }
 
 .session-age {
@@ -864,8 +884,8 @@ dialog.settings::backdrop {
 
 .toasts {
   position: fixed;
+  top: 12px;
   right: 16px;
-  bottom: 16px;
   z-index: 10;
   display: flex;
   flex-direction: column;
@@ -1091,5 +1111,41 @@ dialog.picker::backdrop {
 
 .slash-src {
   font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* Settings → Web access */
+.web-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.web-link {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font: 12px ui-monospace, Menlo, monospace;
+  color: var(--text-dim);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.web-error {
+  color: var(--error);
+}
+
+.web-error:empty {
+  display: none;
+}
+
+.web-row + .web-error {
+  margin-top: 10px;
+}
+
+/* Browser opened without a valid token. */
+.web-denied {
+  padding: 40px;
   color: var(--text-dim);
 }

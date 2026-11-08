@@ -1,13 +1,12 @@
 // Toasts (setting) when a session finishes or needs input: a native notification while the window is
 // unfocused, an in-app toast while another tab is active. Clicking one focuses that tab.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+// In a browser (web access) the native notification is a browser one.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { focusTab, tabInfo, tabStates, type State } from "./chat";
 import { el } from "./dom";
 import { settings } from "./settings";
+import { TAURI, invoke, listen } from "./transport";
 
-const win = getCurrentWindow();
 let focused = document.hasFocus();
 let prev = tabStates();
 const stack = el("div", "toasts");
@@ -23,7 +22,7 @@ function inApp(tab: number, title: string, body: string) {
     t.remove();
   };
   stack.querySelector(`[data-tab="${tab}"]`)?.remove(); // newest per tab only
-  stack.append(t);
+  stack.prepend(t); // newest on top
   setTimeout(() => t.remove(), 6000);
 }
 
@@ -36,11 +35,34 @@ document.addEventListener("tab-state", () => {
     const info = tabInfo(id);
     if (!body || !info || (focused && info.active)) continue;
     if (focused) inApp(id, info.title, body);
-    else invoke("notify", { tab: id, title: info.title, body }).catch(console.warn);
+    else if (TAURI) invoke("notify", { tab: id, title: info.title, body, sound: settings.sound }).catch(console.warn);
+    else browserNotify(id, info.title, body);
   }
   prev = new Map<number, State>(now);
 });
 
-listen<number>("notification-click", ({ payload }) => focusTab(payload));
-win.onFocusChanged(({ payload }) => (focused = payload));
-win.isFocused().then((f) => (focused = f));
+function browserNotify(tab: number, title: string, body: string) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const n = new Notification(title, { body, tag: String(tab) });
+  n.onclick = () => {
+    window.focus();
+    focusTab(tab);
+    n.close();
+  };
+}
+
+if (TAURI) {
+  const win = getCurrentWindow();
+  listen<number>("notification-click", ({ payload }) => focusTab(payload));
+  win.onFocusChanged(({ payload }) => (focused = payload));
+  win.isFocused().then((f) => (focused = f));
+} else {
+  addEventListener("focus", () => (focused = true));
+  addEventListener("blur", () => (focused = false));
+  // Permission prompts need a user gesture: ask on the first click while toasts are on.
+  const ask = () => {
+    if (settings.toasts && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  };
+  document.addEventListener("click", ask, { once: true });
+  document.addEventListener("settings-changed", ask);
+}

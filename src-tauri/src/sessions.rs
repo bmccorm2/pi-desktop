@@ -3,10 +3,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 const RECENT: usize = 5;
@@ -94,6 +94,8 @@ pub fn load_config(dir: &Path) -> Result<Config, String> {
 
 // Re-reads from disk each time so edits by other writers aren't clobbered.
 fn update_config(app: &AppHandle, f: impl FnOnce(&mut Config)) -> Result<(), String> {
+    static LOCK: Mutex<()> = Mutex::new(()); // desktop and web commands can race
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = app_dir(app);
     let mut c = load_config(&dir)?;
     f(&mut c);
@@ -114,7 +116,9 @@ fn update_config(app: &AppHandle, f: impl FnOnce(&mut Config)) -> Result<(), Str
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_vec_pretty(&c).unwrap()).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    let _ = app.emit("sessions-changed", ()); // other windows (web access) refresh too
+    Ok(())
 }
 
 // ---------- session files ----------
@@ -126,116 +130,163 @@ pub struct Session {
     pub cwd: String,
     pub title: String,
     pub modified: u64, // ms since epoch
-    #[serde(skip)]
-    named: bool, // title is an explicit session name (beats the AI summary)
+    named: bool,       // title is an explicit session name (beats the AI summary)
+}
+
+/// A user message record (`summary.rs` counts with this too, so the counts agree).
+pub fn user_message(line: &[u8]) -> Option<Value> {
+    // Cheap filter before parsing: tool results can be huge.
+    if !line.windows(13).any(|w| w == br#""role":"user""#) {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(line).ok()?;
+    (v["type"] == "message" && v["message"]["role"] == "user").then_some(v)
+}
+
+// Parse state of one file; appended bytes continue from `offset`.
+#[derive(Default)]
+struct Parsed {
+    offset: u64, // bytes of complete lines consumed
+    bad: bool,   // not a session file
+    header: Option<(String, String)>,
+    prompt: Option<String>,
+    name: Option<String>,
+    users: usize,
 }
 
 // Splits on LF only (U+2028 safe). Only lines that can matter get JSON-parsed.
-fn parse(file: &Path, modified: u64) -> Option<Session> {
-    let mut r = BufReader::new(fs::File::open(file).ok()?);
+fn parse_more(file: &Path, p: &mut Parsed) {
+    let Ok(mut f) = fs::File::open(file) else { return };
+    if f.seek(SeekFrom::Start(p.offset)).is_err() {
+        return;
+    }
+    let mut r = BufReader::new(f);
     let mut line = Vec::new();
-    let mut header: Option<(String, String)> = None;
-    let mut prompt: Option<String> = None;
-    let mut name: Option<String> = None;
     loop {
         line.clear();
-        if r.read_until(b'\n', &mut line).ok()? == 0 || line.last() != Some(&b'\n') {
-            break; // EOF, or an unterminated final record still being written
+        match r.read_until(b'\n', &mut line) {
+            Ok(n) if n > 0 && line.last() == Some(&b'\n') => p.offset += n as u64,
+            _ => break, // EOF, error, or an unterminated final record still being written
         }
-        if header.is_none() {
-            let v: Value = serde_json::from_slice(&line).ok()?;
-            if v["type"] != "session" {
-                return None;
+        if p.header.is_none() {
+            let v: Value = serde_json::from_slice(&line).unwrap_or_default();
+            let id = v["id"].as_str().filter(|s| !s.is_empty());
+            let cwd = v["cwd"].as_str().filter(|s| s.starts_with('/'));
+            match (v["type"] == "session", id, cwd) {
+                (true, Some(id), Some(cwd)) => p.header = Some((id.into(), normalize(cwd))),
+                _ => p.bad = true,
             }
-            let id = v["id"].as_str().filter(|s| !s.is_empty())?;
-            let cwd = v["cwd"].as_str().filter(|s| s.starts_with('/'))?;
-            header = Some((id.into(), normalize(cwd)));
+            if p.bad {
+                return;
+            }
             continue;
         }
-        let s = String::from_utf8_lossy(&line);
-        if s.starts_with(r#"{"type":"session_info""#) {
-            if let Ok(v) = serde_json::from_str::<Value>(&s) {
-                name = v["name"]
+        if line.starts_with(br#"{"type":"session_info""#) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&line) {
+                p.name = v["name"]
                     .as_str()
                     .map(str::trim)
                     .filter(|n| !n.is_empty())
                     .map(Into::into);
             }
-        } else if prompt.is_none()
-            && s.starts_with(r#"{"type":"message""#)
-            && s.contains(r#""role":"user""#)
-            && let Ok(v) = serde_json::from_str::<Value>(&s)
-        {
-            let m = &v["message"];
-            if m["role"] == "user" {
-                let text = match &m["content"] {
-                    Value::String(t) => t.clone(),
+        } else if let Some(v) = user_message(&line) {
+            p.users += 1;
+            if p.prompt.is_none() {
+                let text = match &v["message"]["content"] {
+                    Value::String(t) => t.as_str(),
                     Value::Array(parts) => parts
                         .iter()
                         .find(|p| p["type"] == "text")
                         .and_then(|p| p["text"].as_str())
-                        .unwrap_or("")
-                        .into(),
-                    _ => String::new(),
+                        .unwrap_or(""),
+                    _ => "",
                 };
                 let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                prompt = Some(flat.chars().take(200).collect());
+                p.prompt = Some(flat.chars().take(200).collect());
             }
         }
     }
-    let (id, cwd) = header?;
-    let named = name.is_some();
-    let title = name
-        .or(prompt.filter(|p| !p.is_empty()))
-        .unwrap_or_else(|| "(untitled)".into());
-    Some(Session {
-        id,
-        file: file.to_string_lossy().into(),
-        cwd,
-        title,
-        modified,
-        named,
-    })
 }
 
-// file -> (mtime ms, size, parsed)
-type CacheMap = HashMap<PathBuf, (u64, u64, Option<Session>)>;
+impl Parsed {
+    fn session(&self, file: &Path, modified: u64) -> Option<Session> {
+        let (id, cwd) = self.header.clone()?;
+        let title = self
+            .name
+            .clone()
+            .or(self.prompt.clone().filter(|p| !p.is_empty()))
+            .unwrap_or_else(|| "(untitled)".into());
+        Some(Session {
+            id,
+            file: file.to_string_lossy().into(),
+            cwd,
+            title,
+            modified,
+            named: self.name.is_some(),
+        })
+    }
+}
+
+// file -> (mtime ms, size, parse state)
+type CacheMap = HashMap<PathBuf, (u64, u64, Parsed)>;
 
 #[derive(Default)]
 pub struct Cache(Mutex<CacheMap>);
 
-fn sessions_in(dir: &Path, cache: &mut CacheMap, seen: &mut HashSet<PathBuf>) -> Vec<Session> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut out = vec![];
-    for e in entries.flatten() {
-        let path = e.path();
-        if path.extension().is_none_or(|x| x != "jsonl") {
-            continue;
+// Brings `path`'s entry up to date, reading only appended bytes.
+// shortcut: assumes pi only appends; a rewrite is caught only if the file shrank.
+fn parsed<'a>(cache: &'a mut CacheMap, path: &Path, mtime: u64, size: u64) -> &'a Parsed {
+    let e = cache.entry(path.into()).or_default();
+    if (e.0, e.1) != (mtime, size) {
+        if size < e.2.offset {
+            e.2 = Parsed::default();
         }
-        let Ok(md) = e.metadata() else { continue };
-        if !md.is_file() {
-            continue;
+        if !e.2.bad {
+            parse_more(path, &mut e.2);
         }
-        let mtime = md
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as u64);
-        let size = md.len();
-        seen.insert(path.clone());
-        let meta = match cache.get(&path) {
-            Some((m, s, meta)) if *m == mtime && *s == size => meta.clone(),
-            _ => {
-                let meta = parse(&path, mtime);
-                cache.insert(path, (mtime, size, meta.clone()));
-                meta
-            }
-        };
-        out.extend(meta);
+        (e.0, e.1) = (mtime, size);
     }
-    out
+    &e.2
+}
+
+fn mtime_ms(md: &fs::Metadata) -> u64 {
+    md.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// User message count of a session file (0 if unreadable), from the parse cache.
+pub fn user_count(app: &AppHandle, file: &str) -> usize {
+    let path = Path::new(file);
+    let Ok(md) = fs::metadata(path) else { return 0 };
+    let cache = app.state::<Cache>();
+    let mut c = cache.0.lock().unwrap();
+    parsed(&mut c, path, mtime_ms(&md), md.len()).users
+}
+
+// Parsed files stay in memory; small ones (config, summaries) reload only when their mtime/size change.
+type Stamp = Option<(Option<SystemTime>, u64)>;
+pub struct FileCache<T>(Mutex<Vec<(PathBuf, Stamp, Arc<T>)>>);
+
+impl<T> FileCache<T> {
+    pub const fn new() -> Self {
+        FileCache(Mutex::new(Vec::new()))
+    }
+
+    pub fn get(&self, path: &Path, load: impl FnOnce() -> Result<T, String>) -> Result<Arc<T>, String> {
+        let stamp = fs::metadata(path).ok().map(|m| (m.modified().ok(), m.len()));
+        let mut v = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, s, t)) = v.iter().find(|e| e.0 == path)
+            && *s == stamp
+        {
+            return Ok(t.clone());
+        }
+        let t = Arc::new(load()?);
+        v.retain(|e| e.0 != path);
+        v.push((path.into(), stamp, t.clone()));
+        Ok(t)
+    }
 }
 
 #[derive(Serialize)]
@@ -259,6 +310,7 @@ pub struct Snapshot {
     chat_dir: String,
 }
 
+// Parses newest-first and stops once both lists are full, so old history isn't read.
 fn list(
     cwd: &str,
     archived: &HashSet<&str>,
@@ -266,31 +318,46 @@ fn list(
     cache: &mut CacheMap,
     seen: &mut HashSet<PathBuf>,
 ) -> SessionList {
-    let mut all: Vec<Session> = sessions_in(&session_dir_for(cwd), cache, seen)
+    let mut files: Vec<(u64, u64, PathBuf)> = fs::read_dir(session_dir_for(cwd))
         .into_iter()
-        .filter(|s| s.cwd == cwd)
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().is_none_or(|x| x != "jsonl") {
+                return None;
+            }
+            let md = e.metadata().ok().filter(|m| m.is_file())?;
+            Some((mtime_ms(&md), md.len(), path))
+        })
         .collect();
-    for s in all.iter_mut().filter(|s| !s.named) {
-        if let Some((_, t)) = summaries.get(&s.file) {
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+    let (mut recent, mut arch) = (vec![], vec![]);
+    for (mtime, size, path) in files {
+        seen.insert(path.clone());
+        if recent.len() >= RECENT && arch.len() >= ARCHIVED {
+            continue; // still marked seen so its cache entry survives
+        }
+        let Some(mut s) = parsed(cache, &path, mtime, size).session(&path, mtime) else { continue };
+        if s.cwd != cwd {
+            continue;
+        }
+        if !s.named
+            && let Some((_, t)) = summaries.get(&s.file)
+        {
             s.title = t.clone();
         }
+        let (list, max) = if archived.contains(s.id.as_str()) { (&mut arch, ARCHIVED) } else { (&mut recent, RECENT) };
+        if list.len() < max {
+            list.push(s);
+        }
     }
-    all.sort_by(|a, b| {
-        b.modified
-            .cmp(&a.modified)
-            .then_with(|| a.file.cmp(&b.file))
-    });
-    let (arch, live): (Vec<_>, Vec<_>) = all
-        .into_iter()
-        .partition(|s| archived.contains(s.id.as_str()));
-    SessionList {
-        recent: live.into_iter().take(RECENT).collect(),
-        archived: arch.into_iter().take(ARCHIVED).collect(),
-    }
+    SessionList { recent, archived: arch }
 }
 
 fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
-    let cfg = load_config(dir)?;
+    static CONFIG: FileCache<Config> = FileCache::new();
+    let cfg = CONFIG.get(&config_path(dir), || load_config(dir))?;
     let archived: HashSet<&str> = cfg.archived.iter().map(String::as_str).collect();
     let summaries = crate::summary::load_in(dir);
     let mut cache = cache.0.lock().unwrap();
@@ -315,6 +382,9 @@ fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
     let chat_dir = normalize(&dir.join("chat").to_string_lossy());
     let chats = list(&chat_dir, &archived, &summaries, &mut cache, &mut seen);
     cache.retain(|k, _| seen.contains(k));
+    // The watcher only reacts to these dirs.
+    let dirs = cfg.pinned.iter().chain(&cfg.open).map(String::as_str).chain([chat_dir.as_str()]);
+    *WATCHED.lock().unwrap() = dirs.map(|p| dir_name(&session_dir_for(&normalize(p)))).collect();
     Ok(Snapshot {
         folders,
         chats,
@@ -333,7 +403,10 @@ pub async fn list_folders(app: AppHandle) -> Result<Snapshot, String> {
 
 #[tauri::command]
 pub fn open_folder(app: AppHandle, path: String) -> Result<(), String> {
-    let path = normalize(&path);
+    let path = normalize(&expand_home(path.trim()).to_string_lossy()); // web access types the path
+    if !Path::new(&path).is_dir() {
+        return Err(format!("Not a folder: {path}"));
+    }
     update_config(&app, |c| {
         if !c.pinned.contains(&path) && !c.open.contains(&path) {
             c.open.push(path);
@@ -388,7 +461,14 @@ pub fn archive_session(app: AppHandle, id: String, archived: bool) -> Result<(),
 
 pub struct Watcher(#[allow(dead_code)] notify::RecommendedWatcher);
 
-// Emits a debounced `sessions-changed` when any session file changes.
+// Session dir names of the listed folders and chats; set by `snapshot`.
+static WATCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn dir_name(p: &Path) -> String {
+    p.file_name().map_or(String::new(), |n| n.to_string_lossy().into())
+}
+
+// Emits a debounced `sessions-changed` when a session file of a listed folder changes.
 pub fn watch(app: &AppHandle) -> notify::Result<Watcher> {
     use notify::Watcher as _;
     let root = sessions_root();
@@ -396,10 +476,10 @@ pub fn watch(app: &AppHandle) -> notify::Result<Watcher> {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res
-            && ev
-                .paths
-                .iter()
-                .any(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            && ev.paths.iter().any(|p| {
+                p.extension().is_some_and(|x| x == "jsonl")
+                    && p.parent().is_some_and(|d| WATCHED.lock().unwrap().contains(&dir_name(d)))
+            })
         {
             let _ = tx.send(());
         }
@@ -428,19 +508,32 @@ mod tests {
             r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"  hello\n world \u2028"}]}}"#, "\n",
             r#"{"type":"message","message":{"role":"user","content":"second"}}"#, "\n",
         )).unwrap();
-        let s = parse(&f, 1).unwrap();
+        let mut p = Parsed::default();
+        parse_more(&f, &mut p);
+        let s = p.session(&f, 1).unwrap();
         assert_eq!(
-            (s.id.as_str(), s.cwd.as_str(), s.title.as_str()),
-            ("abc", "/tmp/x", "hello world")
+            (s.id.as_str(), s.cwd.as_str(), s.title.as_str(), p.users),
+            ("abc", "/tmp/x", "hello world", 2)
         );
 
+        // Appends continue from the offset.
         let mut more = fs::read_to_string(&f).unwrap();
         more.push_str(r#"{"type":"session_info","name":"Renamed"}"#);
         fs::write(&f, &more).unwrap();
-        assert_eq!(parse(&f, 1).unwrap().title, "hello world"); // unterminated: ignored
-        more.push('\n');
+        parse_more(&f, &mut p);
+        assert_eq!(p.session(&f, 1).unwrap().title, "hello world"); // unterminated: ignored
+        more.push_str("\n");
+        more.push_str(r#"{"type":"message","message":{"role":"user","content":"third"}}"#);
+        more.push_str("\n");
         fs::write(&f, &more).unwrap();
-        assert_eq!(parse(&f, 1).unwrap().title, "Renamed");
+        parse_more(&f, &mut p);
+        assert_eq!((p.session(&f, 1).unwrap().title.as_str(), p.users), ("Renamed", 3));
+        assert_eq!(p.offset, more.len() as u64);
+
+        fs::write(&f, "{\"type\":\"message\"}\n").unwrap();
+        let mut p = Parsed::default();
+        parse_more(&f, &mut p);
+        assert!(p.bad && p.session(&f, 1).is_none());
         let _ = fs::remove_file(&f);
         assert_eq!(
             session_dir_for("/Users/bryan/.pi/agent")

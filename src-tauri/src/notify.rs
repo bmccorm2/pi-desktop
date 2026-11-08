@@ -2,7 +2,7 @@
 use tauri::{AppHandle, Emitter, Manager};
 
 #[tauri::command]
-pub fn notify(app: AppHandle, tab: u64, title: String, body: String) {
+pub fn notify(app: AppHandle, tab: u64, title: String, body: String, sound: bool) {
     #[cfg(target_os = "macos")]
     std::thread::spawn(move || {
         use mac_notification_sys::{Notification, NotificationResponse, set_application};
@@ -10,7 +10,12 @@ pub fn notify(app: AppHandle, tab: u64, title: String, body: String) {
         let id = if tauri::is_dev() { "com.apple.Terminal".into() } else { app.config().identifier.clone() };
         let _ = set_application(&id); // errors after the first call
         // Blocks until the notification is clicked or dismissed.
-        match Notification::new().title(&title).message(&body).wait_for_click(true).send() {
+        let mut n = Notification::new();
+        n.title(&title).message(&body).wait_for_click(true);
+        if sound {
+            n.default_sound();
+        }
+        match n.send() {
             Ok(NotificationResponse::Click | NotificationResponse::ActionButton(_)) => {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.unminimize();
@@ -24,5 +29,5 @@ pub fn notify(app: AppHandle, tab: u64, title: String, body: String) {
         }
     });
     #[cfg(not(target_os = "macos"))]
-    let _ = (app, tab, title, body);
+    let _ = (app, tab, title, body, sound);
 }

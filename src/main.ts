@@ -1,15 +1,14 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Star, createElement } from "lucide";
-import { closeSession, openSession, sessionStates } from "./chat";
+import { activeFile, attachTabs, closeSession, openSession, sessionStates } from "./chat";
 import { el } from "./dom";
 import "./settings";
-import "./badge";
 import "./toast";
 import "./tooltip";
+import { TAURI, invoke, listen, pickFolder } from "./transport";
 
-interface Session { id: string; file: string; cwd: string; title: string; modified: number }
+if (TAURI) import("./badge"); // the Dock badge; a browser has none
+
+interface Session { id: string; file: string; cwd: string; title: string; modified: number; named: boolean }
 interface SessionList { recent: Session[]; archived: Session[] }
 interface Folder extends SessionList { path: string; starred: boolean }
 interface Snapshot { folders: Folder[]; chats: SessionList; chat_dir: string }
@@ -18,6 +17,7 @@ const foldersEl = document.querySelector<HTMLElement>("#folders")!;
 const openBtn = document.querySelector<HTMLElement>("#open-folder")!;
 const newChatBtn = document.querySelector<HTMLElement>("#new-chat")!;
 
+// Config changes refresh via the backend's `sessions-changed`, so no refresh here.
 function button(label: string | Node, title: string, onClick: () => Promise<unknown>) {
   const b = el("button", "icon-btn");
   b.append(label);
@@ -26,7 +26,6 @@ function button(label: string | Node, title: string, onClick: () => Promise<unkn
   b.onclick = async (ev) => {
     ev.stopPropagation();
     await onClick().catch(showError);
-    refresh();
   };
   return b;
 }
@@ -141,8 +140,8 @@ function dragHandle(box: HTMLElement) {
       document.body.classList.remove("reordering");
       dragging = false;
       const paths = [...foldersEl.querySelectorAll<HTMLElement>(".folder.starred")].map((b) => b.dataset.path!);
-      await invoke("reorder_starred", { paths }).catch(showError);
-      refresh();
+      // Success refreshes via `sessions-changed`; on failure, restore the saved order.
+      await invoke("reorder_starred", { paths }).catch((e) => (console.error(e), refresh()));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
@@ -165,21 +164,23 @@ function render(snap: Snapshot) {
   summarize(snap);
 }
 
-// Generate AI titles in the background for recent sessions that changed.
+// Generate AI titles in the background for recent sessions that changed (named ones keep their name).
 const summarized = new Map<string, number>(); // file -> modified when last asked
 function summarize(snap: Snapshot) {
   for (const s of [...snap.folders.flatMap((f) => f.recent), ...snap.chats.recent]) {
-    if (summarized.get(s.file) === s.modified) continue;
+    if (s.named || summarized.get(s.file) === s.modified) continue;
     summarized.set(s.file, s.modified);
     invoke<string | null>("summary_refresh", { file: s.file })
       .then((t) => t && t !== s.title && refresh(), console.warn);
   }
 }
 
-// Mirror open tabs' state onto their sidebar rows.
+// Mirror open tabs' state onto their sidebar rows, and highlight the active tab's thread.
 function applyStates() {
   const states = sessionStates();
+  const current = activeFile();
   foldersEl.querySelectorAll<HTMLElement>(".session[data-file]").forEach((row) => {
+    row.classList.toggle("current", row.dataset.file === current);
     const s = states.get(row.dataset.file!);
     if (s) row.dataset.state = s;
     else delete row.dataset.state;
@@ -213,11 +214,8 @@ async function refresh() {
 
 openBtn.append(createElement(Plus, { class: "icon" }));
 openBtn.addEventListener("click", async () => {
-  const path = await open({ directory: true });
-  if (typeof path === "string") {
-    await invoke("open_folder", { path }).catch(showError);
-    refresh();
-  }
+  const path = await pickFolder().catch(showError);
+  if (path) await invoke("open_folder", { path }).catch(showError);
 });
 
 newChatBtn.append(createElement(SquarePen, { class: "icon" }));
@@ -257,5 +255,5 @@ resizer.addEventListener("dblclick", () => {
 });
 
 listen("sessions-changed", refresh);
-document.addEventListener("sessions-dirty", refresh); // e.g. a tab archived its thread
 refresh();
+attachTabs().catch(console.error);

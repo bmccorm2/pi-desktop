@@ -1,7 +1,5 @@
 // Chat tabs: one `pi --mode rpc` process per tab, prompt input, streamed output.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
 import { Check, Copy, createElement, Info } from "lucide";
 import { marked } from "marked";
@@ -9,6 +7,7 @@ import { el } from "./dom";
 import { held, matches } from "./keys";
 import { pick } from "./picker";
 import { openSettings } from "./settings";
+import { TAURI, invoke, listen, openUrl } from "./transport";
 
 // pi's wire records are loosely typed; see pi docs json.md / message-types.md.
 type Msg = any;
@@ -24,13 +23,15 @@ let cycle: { list: ChatTab[]; i: number } | undefined; // Ctrl+Tab in progress
 
 // ---------- markdown ----------
 
-// Re-rendering markdown on every delta is wasteful; batch to one per frame.
+// Re-rendering markdown parses the whole message; batch deltas to at most one render per 100ms.
 const dirty = new Map<HTMLElement, [string, ChatTab]>();
+let lastFlush = 0;
 function setMd(div: HTMLElement, text: string, tab: ChatTab) {
-  if (!dirty.size) requestAnimationFrame(flushMd);
+  if (!dirty.size) setTimeout(() => requestAnimationFrame(flushMd), Math.max(0, lastFlush + 100 - performance.now()));
   dirty.set(div, [text, tab]);
 }
 function flushMd() {
+  lastFlush = performance.now();
   const touched = new Set<ChatTab>();
   for (const [div, [text, tab]] of dirty) {
     div.innerHTML = DOMPurify.sanitize(marked.parse(text, { async: false }), { FORBID_TAGS: ["img"] });
@@ -164,6 +165,11 @@ export function sessionStates() {
   return m;
 }
 
+/** Session file of the active tab, if any. */
+export function activeFile() {
+  return active?.file;
+}
+
 /** Live state of each open tab, keyed by tab id (includes tabs with no file yet). */
 export function tabStates() {
   return new Map([...tabs].map(([id, t]) => [id, t.state]));
@@ -190,12 +196,13 @@ class ChatTab {
   running = false;
   exited = false;
   dialogs = new Set<string>(); // unanswered dialog request ids
+  queue?: Msg[]; // events held while history loads (see load)
   follow = true; // auto-scroll while the user is at the bottom
   stderr: string[] = [];
   cur?: HTMLElement; // streaming assistant message
   blocks = new Map<number, Block>(); // its content blocks by contentIndex
   tools = new Map<string, HTMLElement>(); // tool cards by toolCallId
-  model?: Msg; // from get_state (refreshFooter)
+  model?: Msg; // from get_state (showModel)
   thinkingLevel?: string;
   extCommands = new Set<string>(); // from get_commands; these shadow TUI_ONLY
   commands: Cmd[] = [...BUILTIN].map(([name, description]) => ({ name, description })); // + get_commands, for hints
@@ -208,6 +215,8 @@ class ChatTab {
   pane = el("div", "pane");
   log = el("div", "log");
   inner = el("div", "log-inner");
+  // Pending steer/follow-up messages, pinned below the log until pi delivers them.
+  queued = el("div", "log-inner queued");
   input = el("textarea", "prompt");
   attach = el("div", "attachments");
   summary = el("div", "summary");
@@ -233,7 +242,11 @@ class ChatTab {
     this.updateState();
     this.btn.onclick = () => activate(this);
 
-    this.log.append(this.inner);
+    this.log.append(this.inner, this.queued);
+    // Content grows asynchronously (markdown, images, tool output); keep pinned to the bottom while following.
+    const ro = new ResizeObserver(() => this.stick());
+    ro.observe(this.inner);
+    ro.observe(this.queued);
     this.log.onscroll = () => {
       this.follow = this.log.scrollTop + this.log.clientHeight >= this.log.scrollHeight - 40;
     };
@@ -279,27 +292,36 @@ class ChatTab {
   }
 
   // Footer: ↑input ↓output tokens, context %, cost | cwd (branch) | model + thinking level.
-  async refreshFooter() {
+  // Each part refreshes only when it can change.
+  async refreshStats() {
     try {
-      const [st, stats, branch] = await Promise.all([
-        this.rpc({ type: "get_state" }),
-        this.rpc({ type: "get_session_stats" }),
-        invoke<string | null>("git_branch", { cwd: this.cwd }),
-      ]);
+      const stats = await this.rpc({ type: "get_session_stats" });
       const pct = stats.contextUsage?.percent;
       this.fStats.textContent = [
         `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}`,
         `CTX ${pct == null ? "?" : Math.round(pct)}%`,
         `$${(stats.cost ?? 0).toFixed(4)}`,
       ].join("  ");
-      const dir = this.cwd.replace(/^\/Users\/[^/]+/, "~");
-      this.fCwd.textContent = this.fCwd.title = branch ? `${dir} (${branch})` : dir;
-      this.model = st.model;
-      this.thinkingLevel = st.thinkingLevel;
-      this.fModel.textContent = st.model ? `${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}` : "no model";
     } catch (e) {
       console.warn(e);
     }
+  }
+
+  async refreshBranch() {
+    const branch = await invoke<string | null>("git_branch", { cwd: this.cwd }).catch(console.warn);
+    const dir = this.cwd.replace(/^\/Users\/[^/]+/, "~");
+    this.fCwd.textContent = this.fCwd.title = branch ? `${dir} (${branch})` : dir;
+  }
+
+  // `st` is a get_state result.
+  showModel(st: Msg) {
+    this.model = st.model;
+    this.thinkingLevel = st.thinkingLevel;
+    this.fModel.textContent = st.model ? `${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}` : "no model";
+  }
+
+  refreshModel() {
+    return this.rpc({ type: "get_state" }).then((st) => this.showModel(st), console.warn);
   }
 
   // Up on the first line / Down on the last line walk through earlier prompts.
@@ -412,6 +434,7 @@ class ChatTab {
       return this.command(name, arg.trim());
     }
     const behavior = this.running ? (queue ? "followUp" : "steer") : undefined;
+    this.follow = true;
     this.input.value = "";
     this.setImages([]);
     try {
@@ -421,7 +444,6 @@ class ChatTab {
         ...(saved.length ? { images: saved.map((im) => ({ type: "image", ...im })) } : {}),
         ...(behavior ? { streamingBehavior: behavior } : {}),
       });
-      if (behavior === "followUp") this.note(`Queued: ${message.split("\n")[0]}`);
     } catch (e) {
       this.note(String(e), "error");
       this.input.value = message;
@@ -444,24 +466,57 @@ class ChatTab {
     if (this.running) return this.note("Stop the run before reloading", "warning");
     const st = await this.rpc({ type: "get_state" });
     const old = this.id;
-    const id = await invoke<number>("rpc_spawn", { cwd: this.cwd, session: st.messageCount ? st.sessionFile : undefined });
-    retired.add(old);
+    const { id, queue } = await spawn(this.cwd, st.messageCount ? st.sessionFile : undefined);
     invoke("rpc_kill", { tab: old }).catch(console.error);
-    tabs.delete(old);
+    tabs.delete(old); // its last events and exit are dropped
     this.id = id;
+    this.queue = queue;
     tabs.set(id, this);
     this.exited = false;
     this.input.disabled = false;
     this.dialogs.clear();
     this.updateState();
     stateChanged();
-    early.get(id)?.forEach((m) => this.onEvent(m));
-    early.delete(id);
-    await this.reloadSession();
-    this.loadCommands();
-    this.note("Reloaded extensions, skills, prompts, and context files");
-    if (pendingExit.has(id)) this.onExit(pendingExit.get(id)!);
-    pendingExit.delete(id);
+    try {
+      await this.reloadSession();
+      this.loadCommands();
+      this.note("Reloaded extensions, skills, prompts, and context files");
+    } finally {
+      this.flush();
+    }
+  }
+
+  // Renders history, then the events that arrived meanwhile. Also used to attach to a running tab.
+  async load() {
+    const known = this.file;
+    const summary = (file: string) => invoke<string | null>("summary_get", { file, long: true }).then((s) => this.setSummary(s), console.warn);
+    if (known) summary(known);
+    try {
+      const [{ messages }, st] = await Promise.all([this.rpc({ type: "get_messages" }), this.rpc({ type: "get_state" })]);
+      messages.forEach((m: Msg) => this.renderMessage(m));
+      this.file ??= st.sessionFile;
+      this.sessionId = st.sessionId;
+      if (st.sessionName) this.label.textContent = st.sessionName;
+      if (st.isStreaming) this.setRunning(true); // attached mid-run: the streaming message shows from its next delta
+      if (!known && this.file) summary(this.file);
+      stateChanged();
+      this.showModel(st);
+      this.refreshStats();
+      this.refreshBranch();
+      this.refreshSummary();
+      this.loadCommands();
+    } catch (e) {
+      this.note(String(e), "error");
+    }
+    this.flush();
+    this.follow = true;
+    this.stick();
+  }
+
+  flush() {
+    const q = this.queue ?? [];
+    this.queue = undefined;
+    q.forEach((m) => this.onEvent(m));
   }
 
   loadCommands() {
@@ -527,14 +582,15 @@ class ChatTab {
     this.file = st.sessionFile;
     this.sessionId = st.sessionId;
     stateChanged();
-    this.refreshFooter();
+    this.showModel(st);
+    this.refreshStats();
   }
 
   async cycleThinking() {
     try {
       const r = await this.rpc({ type: "cycle_thinking_level" });
       if (!r) return this.note("This model has no thinking levels");
-      this.refreshFooter();
+      this.refreshModel();
     } catch (e) {
       this.note(String(e), "error");
     }
@@ -554,7 +610,7 @@ class ChatTab {
         }));
       if (m) {
         await this.rpc({ type: "set_model", provider: m.provider, modelId: m.id });
-        this.refreshFooter();
+        this.refreshModel();
       }
     } catch (e) {
       this.note(String(e), "error");
@@ -569,7 +625,7 @@ class ChatTab {
     if (!level) return;
     if (!levels.includes(level)) return this.note(`Unknown thinking level "${level}"; this model has: ${levels.join(", ")}`, "error");
     await this.rpc({ type: "set_thinking_level", level });
-    this.refreshFooter();
+    this.refreshModel();
   }
 
   async command(name: string, arg: string) {
@@ -653,7 +709,7 @@ class ChatTab {
           link.type = "button";
           link.title = "Show in Finder";
           link.onclick = () => revealItemInDir(path).catch((e) => this.note(String(e), "error"));
-          n.append("Exported to ", link);
+          n.append("Exported to ", TAURI ? link : path);
           this.inner.append(n);
           break;
         }
@@ -688,7 +744,6 @@ class ChatTab {
       } catch (e) {
         return this.note(String(e), "error");
       }
-      document.dispatchEvent(new Event("sessions-dirty"));
     }
     this.close();
   }
@@ -880,13 +935,16 @@ class ChatTab {
 
   onEvent(msg: Msg) {
     switch (msg.type) {
+      case "process_exit": // rpc-exit, queued in order with the events
+        return this.onExit(msg.code);
       case "agent_start":
         this.setRunning(true);
         break;
       case "agent_settled":
         this.setRunning(false);
         this.refreshSummary();
-        this.refreshFooter();
+        this.refreshStats();
+        this.refreshBranch();
         break;
       case "message_start":
         if (msg.message?.role === "assistant") {
@@ -902,7 +960,7 @@ class ChatTab {
           this.renderAssistant(this.cur ?? this.addMsg("assistant"), msg.message);
           this.cur = undefined;
           this.blocks.clear();
-          this.refreshFooter();
+          this.refreshStats();
         } else this.renderMessage(msg.message);
         break;
       case "tool_execution_start":
@@ -923,10 +981,16 @@ class ChatTab {
         break;
       case "compaction_end":
         if (msg.errorMessage) this.note(`Compaction failed: ${msg.errorMessage}`, "error");
-        this.refreshFooter();
+        this.refreshStats();
         break;
       case "extension_error":
         this.note(`Extension error: ${msg.error}`, "error");
+        break;
+      case "queue_update":
+        this.queued.replaceChildren(
+          ...msg.steering.map((t: string) => el("div", "note", `Steering: ${t.split("\n")[0]}`)),
+          ...msg.followUp.map((t: string) => el("div", "note", `Queued: ${t.split("\n")[0]}`)),
+        );
         break;
       case "session_info_changed":
         if (msg.name) this.label.textContent = msg.name;
@@ -942,6 +1006,7 @@ class ChatTab {
   onExit(code: number | null) {
     this.exited = true;
     this.input.disabled = true;
+    this.queued.replaceChildren();
     this.dialogs.clear();
     this.setRunning(false);
     this.note(`pi exited${code == null ? "" : ` (code ${code})`}`, code ? "error" : "info");
@@ -961,6 +1026,11 @@ function activate(tab?: ChatTab, track = true) {
     t.pane.hidden = t !== tab;
   }
   emptyEl.hidden = !!tab;
+  stateChanged(); // the sidebar highlights the active thread
+  if (tab) {
+    tab.follow = true;
+    tab.stick();
+  }
   tab?.input.focus();
 }
 
@@ -969,45 +1039,73 @@ export function closeSession(file: string) {
   [...tabs.values()].find((t) => t.file === file)?.close();
 }
 
-// Events can arrive before rpc_spawn resolves; hold them until the tab exists.
+// Events can arrive before rpc_spawn resolves; hold them while a spawn is in flight. Events for tabs
+// this window doesn't show (opened in another window) are dropped.
 const early = new Map<number, Msg[]>();
-const pendingExit = new Map<number, number | null>();
-const retired = new Set<number>(); // processes replaced by /reload; ignore their last events
+let spawning = 0;
 
-// Opens a tab for `file` (resume) or a new session in `cwd`. Focuses an existing tab for the same file.
-export async function openSession(cwd: string, file?: string, title = "New session") {
-  const existing = file && [...tabs.values()].find((t) => t.file === file);
-  if (existing) return activate(existing);
-  const id = await invoke<number>("rpc_spawn", { cwd, session: file });
+function deliver(id: number, msg: Msg) {
+  const t = tabs.get(id);
+  if (t?.queue) t.queue.push(msg);
+  else if (t) t.onEvent(msg);
+  else if (spawning) (early.get(id) ?? early.set(id, []).get(id)!).push(msg);
+}
+
+// The caller must register the tab (with `queue`) before its next await.
+async function spawn(cwd: string, session?: string) {
+  spawning++;
+  try {
+    const id = await invoke<number>("rpc_spawn", { cwd, session });
+    return { id, queue: early.get(id) ?? [] };
+  } finally {
+    if (!--spawning) early.clear();
+  }
+}
+
+function addTab(id: number, cwd: string, title: string, queue: Msg[]) {
   const tab = new ChatTab(id, cwd, title);
-  tab.file = file;
+  tab.queue = queue;
   tabs.set(id, tab);
   tabsEl.append(tab.btn);
   contentEl.append(tab.pane);
-  activate(tab);
-  if (file) invoke<string | null>("summary_get", { file, long: true }).then((s) => tab.setSummary(s), console.warn);
-  try {
-    const { messages } = await tab.rpc({ type: "get_messages" });
-    messages.forEach((m: Msg) => tab.renderMessage(m));
-    const st = await tab.rpc({ type: "get_state" });
-    tab.file ??= st.sessionFile;
-    tab.sessionId = st.sessionId;
-    stateChanged();
-    tab.refreshFooter();
-    tab.refreshSummary();
-    tab.loadCommands();
-  } catch (e) {
-    tab.note(String(e), "error");
-  }
-  early.get(id)?.forEach((m) => tab.onEvent(m));
-  early.delete(id);
-  if (pendingExit.has(id)) tab.onExit(pendingExit.get(id)!);
-  pendingExit.delete(id);
-  tab.follow = true;
-  tab.stick();
+  return tab;
 }
 
-// Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+Shift+X archive and close.
+// Opens a tab for `file` (resume) or a new session in `cwd`. Focuses an existing tab for the same file.
+// A second open of a file while the first is still spawning reuses it (never two pi on one file).
+const opening = new Map<string, Promise<void>>();
+export async function openSession(cwd: string, file?: string, title = "New session") {
+  const existing = file && [...tabs.values()].find((t) => t.file === file);
+  if (existing) return activate(existing);
+  if (file && opening.has(file)) return opening.get(file);
+  const run = (async () => {
+    try {
+      const { id, queue } = await spawn(cwd, file);
+      const tab = addTab(id, cwd, title, queue);
+      tab.file = file;
+      activate(tab);
+      await tab.load();
+    } finally {
+      if (file) opening.delete(file);
+    }
+  })();
+  if (file) opening.set(file, run);
+  return run;
+}
+
+/** Shows the tabs already running in the backend: opened in the app while this is a browser, or before a reload. */
+export async function attachTabs() {
+  const list = await invoke<{ tab: number; cwd: string }[]>("rpc_tabs");
+  for (const { tab: id, cwd } of list) {
+    if (tabs.has(id)) continue;
+    const tab = addTab(id, cwd, "New session", []);
+    mru.push(tab);
+    activate(active ?? tab);
+    tab.load();
+  }
+}
+
+// Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+X archive and close.
 listen("new-thread", () => active && openSession(active.cwd).catch(console.error));
 listen("close-tab", () => active?.close());
 listen("archive-thread", () => active?.archive());
@@ -1031,6 +1129,12 @@ document.addEventListener(
     } else if (matches(ev, "model")) {
       ev.preventDefault();
       active?.pickModel();
+    } else if (!TAURI && (matches(ev, "new-thread") || matches(ev, "close-tab") || matches(ev, "archive-thread"))) {
+      // Native menu items in the app; the browser may keep some combos (Cmd+W, Cmd+N) for itself.
+      ev.preventDefault();
+      if (matches(ev, "new-thread")) active && openSession(active.cwd).catch(console.error);
+      else if (matches(ev, "close-tab")) active?.close();
+      else active?.archive();
     }
   },
   true,
@@ -1044,21 +1148,10 @@ function endCycle() {
 document.addEventListener("keyup", (ev) => cycle && !held(ev, "nextTab") && !held(ev, "prevTab") && endCycle());
 window.addEventListener("blur", endCycle);
 
-listen<{ tab: number; msg: Msg }>("rpc", ({ payload: { tab, msg } }) => {
-  if (retired.has(tab)) return;
-  const t = tabs.get(tab);
-  if (t) t.onEvent(msg);
-  else early.set(tab, [...(early.get(tab) ?? []), msg]);
-});
+listen<{ tab: number; msg: Msg }>("rpc", ({ payload: { tab, msg } }) => deliver(tab, msg));
 listen<{ tab: number; line: string }>("rpc-stderr", ({ payload: { tab, line } }) => {
   console.warn(`[tab ${tab}]`, line);
   const t = tabs.get(tab);
   if (t) t.stderr = [...t.stderr.slice(-30), line];
 });
-listen<{ tab: number; code: number | null }>("rpc-exit", ({ payload: { tab, code } }) => {
-  early.delete(tab);
-  if (retired.delete(tab)) return;
-  const t = tabs.get(tab);
-  if (t) t.onExit(code);
-  else pendingExit.set(tab, code);
-});
+listen<{ tab: number; code: number | null }>("rpc-exit", ({ payload: { tab, code } }) => deliver(tab, { type: "process_exit", code }));

@@ -19,6 +19,12 @@ export function pick<T>(items: T[], text: (t: T) => string, o: Opts<T>): Promise
     chosen = t;
     dlg.close();
   };
+  // Moves the highlight without rebuilding the list.
+  const select = (i: number) => {
+    list.children[sel]?.classList.remove("sel");
+    sel = i;
+    list.children[sel]?.classList.add("sel");
+  };
   const render = () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     shown = items.filter((t) => words.every((w) => `${text(t)} ${o.hint?.(t) ?? ""}`.toLowerCase().includes(w)));
@@ -29,9 +35,7 @@ export function pick<T>(items: T[], text: (t: T) => string, o: Opts<T>): Promise
         row.append(el("span", "", text(t)));
         if (o.hint) row.append(el("span", "picker-hint", o.hint(t)));
         row.onclick = () => finish(t);
-        row.onmousemove = () => {
-          if (sel !== i) (sel = i), render();
-        };
+        row.onmousemove = () => sel !== i && select(i);
         return row;
       }),
     );

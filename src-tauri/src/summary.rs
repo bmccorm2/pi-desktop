@@ -1,13 +1,14 @@
 // One-line AI summary of what was asked in a thread, cached in
 // `thread-summaries-v6.json` as file -> [user message count, text] (same format
 // as the earlier Swift app). Regenerated when the count changes.
+use crate::sessions::FileCache;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
@@ -21,8 +22,31 @@ const LONG_TASK: &str = "In one plain-text phrase of at most 15 words, state the
 const LONG_FILE: &str = "thread-summaries-long-v1.json";
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-// Serializes generation (and cache read-modify-write).
+// Guards the caches' read-modify-write only.
 static LOCK: Mutex<()> = Mutex::new(());
+// One generation at a time per kind, so the tab bar's (long) never waits behind the sidebar's.
+static GEN: [Mutex<()>; 2] = [Mutex::new(()), Mutex::new(())];
+// (file, long) being generated; duplicates return the cached text.
+static IN_FLIGHT: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+static FILES: FileCache<Cache> = FileCache::new();
+
+struct Flight((String, bool));
+
+impl Flight {
+    fn claim(key: (String, bool)) -> Option<Flight> {
+        let mut v = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        (!v.contains(&key)).then(|| {
+            v.push(key.clone());
+            Flight(key)
+        })
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| *k != self.0);
+    }
+}
 
 fn cache_path(app: &AppHandle, long: bool) -> PathBuf {
     crate::sessions::app_dir(app).join(if long { LONG_FILE } else { FILE })
@@ -31,18 +55,18 @@ fn cache_path(app: &AppHandle, long: bool) -> PathBuf {
 const FILE: &str = "thread-summaries-v6.json";
 
 /// Cached summaries in the app data dir `dir`.
-pub fn load_in(dir: &Path) -> Cache {
+pub fn load_in(dir: &Path) -> Arc<Cache> {
     load(&dir.join(FILE))
 }
 
-fn load(path: &Path) -> Cache {
-    fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+fn load(path: &Path) -> Arc<Cache> {
+    let read = || Ok(fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+    FILES.get(path, read).unwrap_or_default()
 }
 
-fn save(path: &Path, cache: &Cache) -> Result<(), String> {
+// Drops entries whose session file is gone.
+fn save(path: &Path, cache: &mut Cache) -> Result<(), String> {
+    cache.retain(|f, _| Path::new(f).exists());
     use std::os::unix::fs::OpenOptionsExt;
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
@@ -67,13 +91,7 @@ fn transcript(file: &Path) -> (usize, String) {
     let mut line = Vec::new();
     let (mut count, mut paras) = (0, Vec::new());
     while r.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
-        let s = String::from_utf8_lossy(&line);
-        // Cheap filter before parsing: tool results can be huge.
-        if s.contains(r#""role":"user""#)
-            && let Ok(v) = serde_json::from_str::<Value>(&s)
-            && v["type"] == "message"
-            && v["message"]["role"] == "user"
-        {
+        if let Some(v) = crate::sessions::user_message(&line) {
             count += 1;
             let text = match &v["message"]["content"] {
                 Value::String(t) => t.clone(),
@@ -91,15 +109,13 @@ fn transcript(file: &Path) -> (usize, String) {
         }
         line.clear();
     }
-    let all: Vec<char> = paras.join("\n\n").chars().collect();
-    let text = if all.len() > 40_000 {
-        let head: String = all[..8_000].iter().collect();
-        let tail: String = all[all.len() - 32_000..].iter().collect();
-        format!("{head}\n[…]\n{tail}")
-    } else {
-        all.into_iter().collect()
-    };
-    (count, text)
+    let all = paras.join("\n\n");
+    let n = all.chars().count();
+    if n <= 40_000 {
+        return (count, all);
+    }
+    let at = |i: usize| all.char_indices().nth(i).map_or(all.len(), |(b, _)| b);
+    (count, format!("{}\n[…]\n{}", &all[..at(8_000)], &all[at(n - 32_000)..]))
 }
 
 fn generate(text: &str, task: &str) -> Result<String, String> {
@@ -151,7 +167,7 @@ fn generate(text: &str, task: &str) -> Result<String, String> {
 /// Cached summary for `file`, if any.
 #[tauri::command]
 pub fn summary_get(app: AppHandle, file: String, long: Option<bool>) -> Option<String> {
-    load(&cache_path(&app, long.unwrap_or(false))).remove(&file).map(|(_, t)| t)
+    load(&cache_path(&app, long.unwrap_or(false))).get(&file).map(|(_, t)| t.clone())
 }
 
 /// Regenerates the summary if the thread has new user messages; returns the current one.
@@ -159,18 +175,23 @@ pub fn summary_get(app: AppHandle, file: String, long: Option<bool>) -> Option<S
 pub async fn summary_refresh(app: AppHandle, file: String, long: Option<bool>) -> Result<Option<String>, String> {
     let long = long.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = cache_path(&app, long);
-        let mut cache = load(&path);
-        let (count, text) = transcript(Path::new(&file));
-        let cached = cache.get(&file);
-        if count == 0 || cached.is_some_and(|(c, _)| *c == count) {
-            return Ok(cached.map(|(_, t)| t.clone()));
+        let cached = load(&path).get(&file).cloned();
+        let count = crate::sessions::user_count(&app, &file); // incremental; no full read
+        let current = || Ok(cached.as_ref().map(|(_, t)| t.clone()));
+        if count == 0 || cached.as_ref().is_some_and(|(c, _)| *c == count) {
+            return current();
         }
+        let Some(_flight) = Flight::claim((file.clone(), long)) else {
+            return current();
+        };
+        let _gen = GEN[long as usize].lock().unwrap_or_else(|e| e.into_inner());
+        let (count, text) = transcript(Path::new(&file));
         let summary = generate(&text, if long { LONG_TASK } else { TASK })?;
-        cache = load(&path); // re-read: another writer may have saved meanwhile
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = (*load(&path)).clone(); // fresh: another writer may have saved meanwhile
         cache.insert(file, (count, summary.clone()));
-        save(&path, &cache)?;
+        save(&path, &mut cache)?;
         Ok(Some(summary))
     })
     .await
@@ -191,6 +212,11 @@ mod tests {
             r#"{"type":"message","message":{"role":"user","content":"two"}}"#, "\n",
         )).unwrap();
         assert_eq!(transcript(&f), (2, "user: one\n\nuser: two".into()));
+        let big = format!("{{\"type\":\"message\",\"message\":{{\"role\":\"user\",\"content\":\"{}\"}}}}\n", "é".repeat(50_000));
+        fs::write(&f, big).unwrap();
+        let (n, t) = transcript(&f);
+        assert_eq!((n, t.chars().count()), (1, 8_000 + 5 + 32_000));
+        assert!(t.starts_with("user: é") && t.contains("\n[…]\n"));
         let _ = fs::remove_file(&f);
     }
 }

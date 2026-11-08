@@ -13,8 +13,10 @@ type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>;
 type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 struct Tab {
+    cwd: String,
     child: Child,
-    stdin: Option<ChildStdin>,
+    // Own lock so a blocked write never holds the `tabs` map.
+    stdin: Option<Arc<Mutex<ChildStdin>>>,
     pending: Pending,
 }
 
@@ -83,7 +85,8 @@ impl Rpc {
         self.tabs.lock().unwrap().insert(
             tab,
             Tab {
-                stdin: child.stdin.take(),
+                cwd: cwd.into(),
+                stdin: child.stdin.take().map(|s| Arc::new(Mutex::new(s))),
                 child,
                 pending: pending.clone(),
             },
@@ -142,21 +145,25 @@ impl Rpc {
     // has none (extension_ui_response).
     fn write(&self, tab: u64, mut cmd: Value) -> Result<Option<oneshot::Receiver<Value>>, String> {
         static IDS: AtomicU64 = AtomicU64::new(1);
-        let mut tabs = self.tabs.lock().unwrap();
-        let t = tabs.get_mut(&tab).ok_or("tab not running")?;
-        let rx = if cmd["type"] == "extension_ui_response" {
-            None
-        } else {
-            let id = format!("d{}", IDS.fetch_add(1, Ordering::Relaxed));
-            cmd["id"] = id.clone().into();
-            let (tx, rx) = oneshot::channel();
-            t.pending.lock().unwrap().insert(id, tx);
-            Some(rx)
+        let (stdin, rx) = {
+            let tabs = self.tabs.lock().unwrap();
+            let t = tabs.get(&tab).ok_or("tab not running")?;
+            let stdin = t.stdin.clone().ok_or("tab is stopping")?;
+            let rx = if cmd["type"] == "extension_ui_response" {
+                None
+            } else {
+                let id = format!("d{}", IDS.fetch_add(1, Ordering::Relaxed));
+                cmd["id"] = id.clone().into();
+                let (tx, rx) = oneshot::channel();
+                t.pending.lock().unwrap().insert(id, tx);
+                Some(rx)
+            };
+            (stdin, rx)
         };
-        let stdin = t.stdin.as_mut().ok_or("tab is stopping")?;
         let mut buf = serde_json::to_vec(&cmd).map_err(|e| e.to_string())?;
         buf.push(b'\n');
-        stdin.write_all(&buf).map_err(|e| e.to_string())?;
+        // A stuck write is freed by kill/shutdown's SIGKILL (EPIPE).
+        stdin.lock().unwrap().write_all(&buf).map_err(|e| e.to_string())?;
         Ok(rx)
     }
 
@@ -185,6 +192,13 @@ impl Rpc {
                 let _ = t.child.kill();
             }
         });
+    }
+
+    // Running tabs as (tab, cwd), oldest first.
+    pub fn list(&self) -> Vec<(u64, String)> {
+        let mut v: Vec<_> = self.tabs.lock().unwrap().iter().filter(|(_, t)| t.stdin.is_some()).map(|(id, t)| (*id, t.cwd.clone())).collect();
+        v.sort();
+        v
     }
 
     // App exit: close every stdin, wait up to GRACE, then SIGKILL stragglers.
@@ -230,6 +244,12 @@ pub async fn rpc_send(rpc: tauri::State<'_, Rpc>, tab: u64, cmd: Value) -> Resul
 #[tauri::command]
 pub fn rpc_kill(rpc: tauri::State<'_, Rpc>, tab: u64) {
     rpc.kill(tab)
+}
+
+// Running tabs, so another window (a browser) can attach to them.
+#[tauri::command]
+pub fn rpc_tabs(rpc: tauri::State<'_, Rpc>) -> Vec<Value> {
+    rpc.list().into_iter().map(|(tab, cwd)| json!({ "tab": tab, "cwd": cwd })).collect()
 }
 
 #[cfg(test)]

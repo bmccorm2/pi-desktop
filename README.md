@@ -1,7 +1,12 @@
-# Tauri + Vanilla TS
+# pi-desktop
 
-This template should help get you started developing with Tauri in vanilla HTML, CSS and Typescript.
+A Tauri desktop app (macOS first) for organizing and running pi coding-agent sessions. Each chat tab runs its own `pi --mode rpc` process; the sidebar lists folders and their recent sessions. The same UI is also served to a browser while the app runs (Settings → Web access).
 
-## Recommended IDE Setup
+## Develop
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+```fish
+bun install
+bun run tauri dev
+```
+
+Tests: `cd src-tauri; and cargo test`
