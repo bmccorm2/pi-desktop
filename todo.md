@@ -31,34 +31,38 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Use bun as the package manager: `bun create tauri-app`, pick bun and a vanilla TypeScript (Vite) template, then `bun install` and `bun run tauri dev`
   - In `tauri.conf.json`, set `beforeDevCommand` to `bun run dev` and `beforeBuildCommand` to `bun run build` (the scaffold fills these in when you choose bun)
   - The Tauri CLI is a project dev dependency (`bun add -D @tauri-apps/cli`), so no global install is needed
-- [x] **2.** Build the session reader, folder discovery, the 5-recent list, and the file watcher
+- [ ] **2.** Build the session reader, folder discovery, the 5-recent list, and the file watcher
+  - [x] Reader, folder discovery, 5-recent list, watcher
+  - [ ] Archive folder threads: X on hover, per-folder Archived list to restore (session files untouched; ids in `config.json`; the backend already filters `archived`)
+  - [ ] Chat mode: Chat/Code switch; chats run `pi --no-tools` in the app data `chat` folder with their own recent list (the backend already lists them as `chats`) and archive X
 - [x] **3.** Build the RPC process manager: spawn, prompt, stream, stop, and kill on exit
   - `src-tauri/src/rpc.rs`. Commands: `rpc_spawn {cwd, session?} -> tab`, `rpc_send {tab, cmd} -> response data` (id assigned and correlated in Rust; `extension_ui_response` resolves `null` at once), `rpc_kill {tab}` (closes stdin, SIGKILL after 2s). Stop a run with `rpc_send {type:"abort"}`
   - Events: `rpc {tab, msg}` (all non-correlated stdout records), `rpc-stderr {tab, line}`, `rpc-exit {tab, code}`
   - Children get the login shell's PATH (Finder-launched apps lack `~/.bun/bin` and `node`); `PI_BIN` overrides the `pi` binary
-- [x] **4.** Build the chat tab UI: input box and streamed messages/tool output
+- [ ] **4.** Build the chat tab UI: input box and streamed messages/tool output
   - `src/chat.ts`: `openSession(cwd, file?)` spawns a tab (or focuses the one already open for `file`), loads history with `get_messages`, then renders `rpc` events live. Sidebar: click a recent session to resume, pen icon for a new session
   - No send button: Enter sends (steers while running), Shift+Enter is a newline, Esc stops a run (`abort`)
   - Dialog `extension_ui_request`s render inline (select/confirm/input/editor + Cancel); `notify` shows as a note
+  - [ ] One-line AI summary of what the user asked for, above a saved thread's log: the saved one shows at once, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
+  - [ ] Tab shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order (Cmd+Tab is the OS app switcher), Cmd+N opens a new thread like the active tab, Cmd+W closes the tab, Cmd+Shift+X archives and closes the thread (Cmd+X is Cut; needs the archive item in m2)
+  - [ ] Prompt shortcuts: Up/Down recall earlier prompts, Ctrl+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
 - [x] **5.** Add per-session state and animations
   - `ChatTab.state`: needs-input while any dialog is unanswered, else running between `agent_start`/`agent_settled`, else idle. Shown as `data-state` on the tab and its sidebar row (spinner / pulsing amber dot / nothing); `sessionStates()` + the `tab-state` document event keep the sidebar in sync
 - [ ] **6.** Add the Dock badge while any session is running or needs input (no bouncing)
+  - Settings dialog (gear, bottom-left) with a Notifications group; Badge Dock icon when done (localStorage): the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
 - [ ] **7.** Add toast notifications when a session finishes or needs input; clicking one focuses that tab
+  - Settings → Notifications: Allow toast notifications (localStorage)
 - [ ] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
 - [ ] **9.** Support pi slash commands in the prompt box (`/model`, `/thinking`, `/new`, `/name`, `/session`, `/compact`, `/clone`, `/copy`, `/export`, `/quit`), mapped to their RPC commands; extension/template/skill commands pass through as prompts; TUI-only ones (`/tree`, `/fork`, `/settings`, ...) show a note
-- [ ] **10.** Settings dialog (gear, bottom-left) with the Notifications group: Allow toast notifications, Badge Dock icon when done (localStorage); with the latter on, the Dock icon shows a badge when a session finishes while the window is unfocused, cleared on focus
-- [ ] **11.** Archive folder threads: X on hover, per-folder Archived list to restore (session files untouched; ids in `config.json`; the backend already filters `archived`)
-- [ ] **12.** Chat mode: Chat/Code switch; chats run `pi --no-tools` in the app data `chat` folder with their own recent list and archive X
-- [ ] **13.** One-line AI summary of what the user asked for, above a saved thread's log: the saved one shows at once, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
-- [ ] **14.** Keyboard shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order (Cmd+Tab is the OS app switcher), Cmd+N opens a new thread like the active tab, Cmd+L opens the model picker, Cmd+W closes the tab, Cmd+Shift+X archives and closes the thread (Cmd+X is Cut), Shift+Tab in the prompt cycles the thinking level, Up/Down in the prompt recall earlier prompts, Ctrl+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
-- [ ] **15.** Settings lists the keyboard shortcuts and lets each be rebound, with Restore defaults
-- [ ] **16.** Package the app as an installable bundle
-- [ ] **17.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
-  - 17.1 An `axum` HTTP + WebSocket server in the Rust backend (`web.rs`, port 8765 in `web.json`) serves the built UI through Tauri's asset resolver, exposes the browser-safe commands as `POST /api/<command>`, and pushes `rpc`, `rpc-exit`, `rpc-stderr`, and `sessions-changed` over `/ws`
-  - 17.2 `src/transport.ts`: Tauri `invoke`/`listen` when `window.__TAURI_INTERNALS__` exists, otherwise fetch/WebSocket
-  - 17.3 A browser attaches to running tabs: `rpc_tabs` lists them, and history comes from `get_messages` rather than a replay buffer (bounded memory, and it includes history from before the process started); a message already streaming shows from the next delta
-  - 17.4 Web fallbacks: browser notifications instead of toasts, no Dock badge or sound setting, a typed path (`add_folder`) instead of the folder dialog, no Open in VS Code
-  - 17.5 Security: binds `127.0.0.1` only; a 256-bit bearer token (in the link's URL fragment, kept in localStorage) is required on every API and socket call; Origin must match Host; non-loopback Host or `X-Forwarded-Host` is rejected unless Settings → Allow remote access (through a TLS tunnel) is on
+  - Shift+Tab in the prompt cycles the thinking level; Cmd+L opens the model picker
+  - Settings lists the keyboard shortcuts (m4 and this one) and lets each be rebound, with Restore defaults
+- [ ] **10.** Package the app as an installable bundle
+- [ ] **11.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
+  - 11.1 An `axum` HTTP + WebSocket server in the Rust backend (`web.rs`, port 8765 in `web.json`) serves the built UI through Tauri's asset resolver, exposes the browser-safe commands as `POST /api/<command>`, and pushes `rpc`, `rpc-exit`, `rpc-stderr`, and `sessions-changed` over `/ws`
+  - 11.2 `src/transport.ts`: Tauri `invoke`/`listen` when `window.__TAURI_INTERNALS__` exists, otherwise fetch/WebSocket
+  - 11.3 A browser attaches to running tabs: `rpc_tabs` lists them, and history comes from `get_messages` rather than a replay buffer (bounded memory, and it includes history from before the process started); a message already streaming shows from the next delta
+  - 11.4 Web fallbacks: browser notifications instead of toasts, no Dock badge or sound setting, a typed path (`add_folder`) instead of the folder dialog, no Open in VS Code
+  - 11.5 Security: binds `127.0.0.1` only; a 256-bit bearer token (in the link's URL fragment, kept in localStorage) is required on every API and socket call; Origin must match Host; non-loopback Host or `X-Forwarded-Host` is rejected unless Settings → Allow remote access (through a TLS tunnel) is on
 
 ## Open questions (resolve during the build)
 
