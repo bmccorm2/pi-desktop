@@ -1,11 +1,14 @@
 // Chat tabs: one `pi --mode rpc` process per tab, prompt input, streamed output.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
-import { Check, Copy, createElement } from "lucide";
+import { Check, Copy, createElement, Info } from "lucide";
 import { marked } from "marked";
 import { el } from "./dom";
+import { held, matches } from "./keys";
+import { pick } from "./picker";
+import { openSettings } from "./settings";
 
 // pi's wire records are loosely typed; see pi docs json.md / message-types.md.
 type Msg = any;
@@ -73,7 +76,16 @@ function clip(s: string) {
 // ---------- tab ----------
 
 interface Block { el: HTMLElement; text: string }
+interface Cmd { name: string; description?: string; source?: string }
 interface Image { data: string; mimeType: string }
+
+const fmtTokens = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`);
+
+function fmtDuration(ms: number) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? `${h}h ${m}m ${s % 60}s` : m ? `${m}m ${s % 60}s` : `${s}s`;
+}
 
 const dataUrl = (im: Image) => `data:${im.mimeType};base64,${im.data}`;
 // Brief "Copied" toast in the top-right corner.
@@ -113,6 +125,29 @@ function thumb(im: Image) {
   img.src = dataUrl(im);
   return img;
 }
+
+// Slash commands handled here (the rest go to pi as prompts: extension commands, templates, skills).
+const BUILTIN = new Map([
+  ["model", "Select a model"],
+  ["thinking", "Set the thinking level"],
+  ["new", "Start a new session"],
+  ["name", "Set the session name, or show it"],
+  ["session", "Show session info and stats"],
+  ["compact", "Compact the context, optionally with instructions"],
+  ["clone", "Duplicate the session at its current position"],
+  ["copy", "Copy the last assistant reply"],
+  ["export", "Export the session as HTML"],
+  ["reload", "Reload extensions, skills, prompts, and context files"],
+  ["hotkeys", "Show and rebind keyboard shortcuts"],
+  ["quit", "Close this tab"],
+]);
+// pi's interactive-only commands; RPC has no equivalent.
+const TUI_ONLY = new Set([
+  "settings", "scoped-models", "login", "logout", "llama", "resume", "tree", "fork",
+  "import", "share", "bug", "trust", "mcp", "changelog",
+]);
+const num = (n?: number | null) => (n == null ? "?" : n.toLocaleString());
+const modelId = (m: Msg) => `${m.provider}/${m.id}`;
 
 export type State = "idle" | "running" | "needs-input";
 const STATE_LABEL: Record<State, string> = { idle: "Idle", running: "Running", "needs-input": "Needs input" };
@@ -160,6 +195,12 @@ class ChatTab {
   cur?: HTMLElement; // streaming assistant message
   blocks = new Map<number, Block>(); // its content blocks by contentIndex
   tools = new Map<string, HTMLElement>(); // tool cards by toolCallId
+  model?: Msg; // from get_state (refreshFooter)
+  thinkingLevel?: string;
+  extCommands = new Set<string>(); // from get_commands; these shadow TUI_ONLY
+  commands: Cmd[] = [...BUILTIN].map(([name, description]) => ({ name, description })); // + get_commands, for hints
+  hintList: Cmd[] = []; // shown while typing `/name`
+  hintSel = 0;
 
   btn = el("div", "tab");
   label = el("span", "tab-label");
@@ -170,6 +211,14 @@ class ChatTab {
   input = el("textarea", "prompt");
   attach = el("div", "attachments");
   summary = el("div", "summary");
+  summaryText = el("span", "summary-text");
+  hints = el("div", "slash-hints");
+  footer = el("div", "footer");
+  fStats = el("span", "footer-stats");
+  fCwd = el("span", "footer-cwd");
+  fModel = el("span", "footer-model");
+  fTimer = el("span", "footer-timer"); // run time; keeps the last value after the run
+  timer?: number;
 
   constructor(public id: number, public cwd: string, title: string) {
     this.label.textContent = title;
@@ -191,30 +240,66 @@ class ChatTab {
     this.input.rows = 3;
     this.input.placeholder = "Message pi… (Enter to send, Shift+Enter for newline, Esc to stop)";
     this.input.onkeydown = (ev) => {
-      if (ev.isComposing) return;
-      const plain = !ev.shiftKey && !ev.altKey && !ev.metaKey && !ev.ctrlKey;
-      if (ev.key === "Enter" && !ev.shiftKey) {
+      if (ev.isComposing || this.hintKey(ev)) return;
+      if (matches(ev, "send")) {
         ev.preventDefault();
         this.send();
-      } else if (ev.altKey && !ev.metaKey && !ev.ctrlKey && ev.code === "KeyQ") {
+      } else if (matches(ev, "queue")) {
         ev.preventDefault();
         this.send(true);
-      } else if (ev.key === "Escape" && this.running) {
+      } else if (matches(ev, "stop") && this.running) {
         ev.preventDefault();
         this.abort();
-      } else if (plain && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
-        if (this.recall(ev.key === "ArrowUp" ? -1 : 1)) ev.preventDefault();
+      } else if (matches(ev, "thinking")) {
+        ev.preventDefault();
+        this.cycleThinking();
+      } else if (matches(ev, "prevPrompt") || matches(ev, "nextPrompt")) {
+        if (this.recall(matches(ev, "prevPrompt") ? -1 : 1)) ev.preventDefault();
       }
     };
-    this.input.oninput = () => (this.histIdx = this.history.length);
+    this.input.oninput = () => {
+      this.histIdx = this.history.length;
+      this.updateHints();
+    };
+    this.input.onblur = () => this.showHints([]);
+    this.hints.hidden = true;
     this.input.onpaste = (ev) => this.paste(ev);
     this.attach.hidden = this.summary.hidden = true;
     const composer = el("div", "composer");
     const box = el("div", "prompt-box"); // pasted images sit inside the box, above the text
     box.append(this.attach, this.input);
     box.onclick = (ev) => ev.target === box && this.input.focus();
-    composer.append(box);
-    this.pane.append(this.summary, this.log, composer);
+    composer.append(this.hints, box);
+    this.footer.append(this.fTimer, this.fStats, this.fCwd, this.fModel);
+    this.fModel.title = "Choose model";
+    this.fModel.onclick = () => this.pickModel();
+    this.fCwd.textContent = this.fCwd.title = cwd.replace(/^\/Users\/[^/]+/, "~");
+    this.summary.append(createElement(Info, { class: "icon" }), this.summaryText);
+    this.pane.append(this.summary, this.log, composer, this.footer);
+  }
+
+  // Footer: ↑input ↓output tokens, context %, cost | cwd (branch) | model + thinking level.
+  async refreshFooter() {
+    try {
+      const [st, stats, branch] = await Promise.all([
+        this.rpc({ type: "get_state" }),
+        this.rpc({ type: "get_session_stats" }),
+        invoke<string | null>("git_branch", { cwd: this.cwd }),
+      ]);
+      const pct = stats.contextUsage?.percent;
+      this.fStats.textContent = [
+        `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}`,
+        `CTX ${pct == null ? "?" : Math.round(pct)}%`,
+        `$${(stats.cost ?? 0).toFixed(4)}`,
+      ].join("  ");
+      const dir = this.cwd.replace(/^\/Users\/[^/]+/, "~");
+      this.fCwd.textContent = this.fCwd.title = branch ? `${dir} (${branch})` : dir;
+      this.model = st.model;
+      this.thinkingLevel = st.thinkingLevel;
+      this.fModel.textContent = st.model ? `${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}` : "no model";
+    } catch (e) {
+      console.warn(e);
+    }
   }
 
   // Up on the first line / Down on the last line walk through earlier prompts.
@@ -262,7 +347,7 @@ class ChatTab {
   }
 
   setSummary(s?: string | null) {
-    this.summary.textContent = this.summary.title = s ?? "";
+    this.summaryText.textContent = this.summary.title = s ?? "";
     this.summary.hidden = !s;
   }
 
@@ -270,7 +355,7 @@ class ChatTab {
   refreshSummary() {
     const f = this.file;
     if (!f) return;
-    invoke<string | null>("summary_refresh", { file: f })
+    invoke<string | null>("summary_refresh", { file: f, long: true })
       .then((s) => this.file === f && s && this.setSummary(s))
       .catch(console.warn);
   }
@@ -300,6 +385,16 @@ class ChatTab {
   }
 
   setRunning(r: boolean) {
+    if (r && !this.running) {
+      const start = Date.now();
+      const tick = () => (this.fTimer.textContent = fmtDuration(Date.now() - start));
+      tick();
+      this.timer = window.setInterval(tick, 1000);
+      this.fTimer.classList.add("running");
+    } else if (!r) {
+      clearInterval(this.timer);
+      this.fTimer.classList.remove("running");
+    }
     this.running = r;
     this.updateState();
   }
@@ -309,6 +404,13 @@ class ChatTab {
     const message = this.input.value.trim();
     const saved = this.images;
     if ((!message && !saved.length) || this.exited) return;
+    const [, name, arg = ""] = /^\/(\S+)\s*([\s\S]*)$/.exec(message) ?? [];
+    this.showHints([]);
+    if (name && (BUILTIN.has(name) || (TUI_ONLY.has(name) && !this.extCommands.has(name)))) {
+      this.input.value = "";
+      this.remember(message);
+      return this.command(name, arg.trim());
+    }
     const behavior = this.running ? (queue ? "followUp" : "steer") : undefined;
     this.input.value = "";
     this.setImages([]);
@@ -328,12 +430,247 @@ class ChatTab {
     this.stick();
   }
 
+  remember(text: string) {
+    if (!text || text === this.history[this.history.length - 1]) return;
+    const recalling = this.histIdx < this.history.length;
+    this.history.push(text);
+    if (!recalling) this.histIdx = this.history.length;
+  }
+
+  // ---------- model, thinking, slash commands ----------
+
+  // /reload: RPC has no reload, so restart pi on the same session (picks up extensions, skills, templates, context files).
+  async reload() {
+    if (this.running) return this.note("Stop the run before reloading", "warning");
+    const st = await this.rpc({ type: "get_state" });
+    const old = this.id;
+    const id = await invoke<number>("rpc_spawn", { cwd: this.cwd, session: st.messageCount ? st.sessionFile : undefined });
+    retired.add(old);
+    invoke("rpc_kill", { tab: old }).catch(console.error);
+    tabs.delete(old);
+    this.id = id;
+    tabs.set(id, this);
+    this.exited = false;
+    this.input.disabled = false;
+    this.dialogs.clear();
+    this.updateState();
+    stateChanged();
+    early.get(id)?.forEach((m) => this.onEvent(m));
+    early.delete(id);
+    await this.reloadSession();
+    this.loadCommands();
+    this.note("Reloaded extensions, skills, prompts, and context files");
+    if (pendingExit.has(id)) this.onExit(pendingExit.get(id)!);
+    pendingExit.delete(id);
+  }
+
+  loadCommands() {
+    this.rpc({ type: "get_commands" }).then(({ commands }: { commands: Cmd[] }) => {
+      this.extCommands = new Set(commands.filter((c) => c.source === "extension").map((c) => c.name));
+      const builtin = [...BUILTIN].map(([name, description]) => ({ name, description }));
+      this.commands = [...builtin, ...commands.filter((c) => !BUILTIN.has(c.name))];
+    }, console.warn);
+  }
+
+  // ---------- slash command hints ----------
+
+  // Shown while the prompt is just `/` plus a partial name: prefix matches first, then substring.
+  updateHints() {
+    const m = /^\/(\S*)$/.exec(this.input.value);
+    if (!m) return this.showHints([]);
+    const q = m[1].toLowerCase();
+    const starts = this.commands.filter((c) => c.name.toLowerCase().startsWith(q));
+    const has = this.commands.filter((c) => !starts.includes(c) && c.name.toLowerCase().includes(q));
+    this.showHints([...starts, ...has]);
+  }
+
+  showHints(list: Cmd[], sel = 0) {
+    this.hintList = list;
+    this.hintSel = sel;
+    this.hints.hidden = !list.length;
+    this.hints.replaceChildren(
+      ...list.map((c, i) => {
+        const row = el("div", i === sel ? "slash-hint sel" : "slash-hint");
+        row.append(el("span", "slash-name", `/${c.name}`), el("span", "slash-desc", c.description ?? ""));
+        if (c.source) row.append(el("span", "slash-src", c.source));
+        row.onmousedown = (ev) => ev.preventDefault(); // keep focus in the prompt
+        row.onclick = () => this.complete(c);
+        return row;
+      }),
+    );
+    this.hints.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  }
+
+  complete(c: Cmd) {
+    this.input.value = `/${c.name} `;
+    this.showHints([]);
+    this.input.focus();
+  }
+
+  // Up/Down move, Tab completes, Enter completes (or sends when already complete), Esc hides.
+  hintKey(ev: KeyboardEvent) {
+    if (!this.hintList.length || ev.metaKey || ev.ctrlKey || ev.altKey) return false;
+    const n = this.hintList.length;
+    const c = this.hintList[this.hintSel];
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") this.showHints(this.hintList, (this.hintSel + (ev.key === "ArrowDown" ? 1 : n - 1)) % n);
+    else if (ev.key === "Tab" && !ev.shiftKey) this.complete(c);
+    else if (ev.key === "Enter" && !ev.shiftKey && this.input.value !== `/${c.name}`) this.complete(c);
+    else if (ev.key === "Escape") this.showHints([]);
+    else return false;
+    ev.preventDefault();
+    return true;
+  }
+
+  // After /new or /clone the process is on a different session file.
+  async reloadSession() {
+    const st = await this.rpc({ type: "get_state" });
+    this.file = st.sessionFile;
+    this.sessionId = st.sessionId;
+    stateChanged();
+    this.refreshFooter();
+  }
+
+  async cycleThinking() {
+    try {
+      const r = await this.rpc({ type: "cycle_thinking_level" });
+      if (!r) return this.note("This model has no thinking levels");
+      this.refreshFooter();
+    } catch (e) {
+      this.note(String(e), "error");
+    }
+  }
+
+  // An exact `provider/id` or `id` switches at once; otherwise the picker opens, filtered by `query`.
+  async pickModel(query = "") {
+    try {
+      const { models } = await this.rpc({ type: "get_available_models" });
+      const m =
+        models.find((x: Msg) => query && (modelId(x) === query || x.id === query)) ??
+        (await pick<Msg>(models, modelId, {
+          title: "Model",
+          query,
+          current: models.find((x: Msg) => this.model && modelId(x) === modelId(this.model)),
+          hint: (x) => x.name ?? "",
+        }));
+      if (m) {
+        await this.rpc({ type: "set_model", provider: m.provider, modelId: m.id });
+        this.refreshFooter();
+      }
+    } catch (e) {
+      this.note(String(e), "error");
+    }
+    this.input.focus();
+  }
+
+  async setThinking(level: string) {
+    const { levels } = await this.rpc({ type: "get_available_thinking_levels" });
+    level ||= (await pick<string>(levels, (l) => l, { title: "Thinking level", current: this.thinkingLevel })) ?? "";
+    this.input.focus();
+    if (!level) return;
+    if (!levels.includes(level)) return this.note(`Unknown thinking level "${level}"; this model has: ${levels.join(", ")}`, "error");
+    await this.rpc({ type: "set_thinking_level", level });
+    this.refreshFooter();
+  }
+
+  async command(name: string, arg: string) {
+    if (TUI_ONLY.has(name)) return this.note(`/${name} is only available in the pi terminal app`);
+    try {
+      switch (name) {
+        case "model":
+          return await this.pickModel(arg);
+        case "thinking":
+          return await this.setThinking(arg);
+        case "hotkeys":
+          return openSettings();
+        case "quit":
+          return this.close();
+        case "reload":
+          return await this.reload();
+        case "new": {
+          const r = await this.rpc({ type: "new_session" });
+          if (r?.cancelled) return this.note("New session cancelled by an extension");
+          this.inner.replaceChildren();
+          this.tools.clear();
+          this.blocks.clear();
+          this.cur = undefined;
+          this.label.textContent = "New session";
+          this.setSummary(null);
+          await this.reloadSession();
+          break;
+        }
+        case "clone": {
+          const r = await this.rpc({ type: "clone" });
+          if (r?.cancelled) return this.note("Clone cancelled by an extension");
+          await this.reloadSession();
+          this.note("Cloned into a new session");
+          break;
+        }
+        case "name":
+          if (!arg) {
+            const st = await this.rpc({ type: "get_state" });
+            this.note(st.sessionName ? `Session name: ${st.sessionName}` : "No session name; set one with /name <name>");
+          } else {
+            await this.rpc({ type: "set_session_name", name: arg });
+            this.label.textContent = arg;
+            this.note(`Session named "${arg}"`);
+          }
+          break;
+        case "session": {
+          const [st, s] = await Promise.all([this.rpc({ type: "get_state" }), this.rpc({ type: "get_session_stats" })]);
+          const ctx = s.contextUsage;
+          this.note(
+            [
+              st.sessionName && `Name: ${st.sessionName}`,
+              `File: ${s.sessionFile ?? "(not saved)"}`,
+              `ID: ${s.sessionId}`,
+              st.model && `Model: ${modelId(st.model)}, thinking ${st.thinkingLevel}`,
+              `Messages: ${s.userMessages} user, ${s.assistantMessages} assistant, ${s.toolCalls} tool calls`,
+              `Tokens: ${num(s.tokens?.input)} in, ${num(s.tokens?.output)} out, ${num(s.tokens?.cacheRead)} cache read, ${num(s.tokens?.cacheWrite)} cache write`,
+              `Cost: $${(s.cost ?? 0).toFixed(4)}`,
+              ctx && `Context: ${num(ctx.tokens)} / ${num(ctx.contextWindow)} tokens (${ctx.percent == null ? "?" : Math.round(ctx.percent)}%)`,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          );
+          break;
+        }
+        case "compact": {
+          const r = await this.rpc({ type: "compact", ...(arg ? { customInstructions: arg } : {}) });
+          this.note(`Compacted: ${num(r?.tokensBefore)} → ~${num(r?.estimatedTokensAfter)} tokens`);
+          break;
+        }
+        case "copy": {
+          const { text } = await this.rpc({ type: "get_last_assistant_text" });
+          if (text) await copy(text);
+          else this.note("No assistant reply to copy");
+          break;
+        }
+        case "export": {
+          if (/\.jsonl$/i.test(arg)) return this.note("JSONL export is only available in the pi terminal app");
+          const { path } = await this.rpc({ type: "export_html", ...(arg ? { outputPath: arg } : {}) });
+          const n = el("div", "note");
+          const link = el("button", "link-btn", path);
+          link.type = "button";
+          link.title = "Show in Finder";
+          link.onclick = () => revealItemInDir(path).catch((e) => this.note(String(e), "error"));
+          n.append("Exported to ", link);
+          this.inner.append(n);
+          break;
+        }
+      }
+    } catch (e) {
+      this.note(String(e), "error");
+    }
+    this.stick();
+  }
+
   abort() {
     this.rpc({ type: "abort" }).catch((e) => this.note(String(e), "error"));
   }
 
   close() {
     invoke("rpc_kill", { tab: this.id }).catch(console.error);
+    clearInterval(this.timer);
     tabs.delete(this.id);
     mru = mru.filter((t) => t !== this);
     cycle = undefined;
@@ -429,11 +766,7 @@ class ChatTab {
           row.append(...imgs.map(thumb));
           box.append(row);
         }
-        if (text && text !== this.history[this.history.length - 1]) {
-          const recalling = this.histIdx < this.history.length;
-          this.history.push(text);
-          if (!recalling) this.histIdx = this.history.length;
-        }
+        this.remember(text);
         if (this.label.textContent === "New session") this.label.textContent = text.split("\n")[0].slice(0, 40);
         break;
       }
@@ -553,6 +886,7 @@ class ChatTab {
       case "agent_settled":
         this.setRunning(false);
         this.refreshSummary();
+        this.refreshFooter();
         break;
       case "message_start":
         if (msg.message?.role === "assistant") {
@@ -568,6 +902,7 @@ class ChatTab {
           this.renderAssistant(this.cur ?? this.addMsg("assistant"), msg.message);
           this.cur = undefined;
           this.blocks.clear();
+          this.refreshFooter();
         } else this.renderMessage(msg.message);
         break;
       case "tool_execution_start":
@@ -588,6 +923,7 @@ class ChatTab {
         break;
       case "compaction_end":
         if (msg.errorMessage) this.note(`Compaction failed: ${msg.errorMessage}`, "error");
+        this.refreshFooter();
         break;
       case "extension_error":
         this.note(`Extension error: ${msg.error}`, "error");
@@ -636,6 +972,7 @@ export function closeSession(file: string) {
 // Events can arrive before rpc_spawn resolves; hold them until the tab exists.
 const early = new Map<number, Msg[]>();
 const pendingExit = new Map<number, number | null>();
+const retired = new Set<number>(); // processes replaced by /reload; ignore their last events
 
 // Opens a tab for `file` (resume) or a new session in `cwd`. Focuses an existing tab for the same file.
 export async function openSession(cwd: string, file?: string, title = "New session") {
@@ -648,7 +985,7 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
   tabsEl.append(tab.btn);
   contentEl.append(tab.pane);
   activate(tab);
-  if (file) invoke<string | null>("summary_get", { file }).then((s) => tab.setSummary(s), console.warn);
+  if (file) invoke<string | null>("summary_get", { file, long: true }).then((s) => tab.setSummary(s), console.warn);
   try {
     const { messages } = await tab.rpc({ type: "get_messages" });
     messages.forEach((m: Msg) => tab.renderMessage(m));
@@ -656,7 +993,9 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
     tab.file ??= st.sessionFile;
     tab.sessionId = st.sessionId;
     stateChanged();
+    tab.refreshFooter();
     tab.refreshSummary();
+    tab.loadCommands();
   } catch (e) {
     tab.note(String(e), "error");
   }
@@ -673,21 +1012,25 @@ listen("new-thread", () => active && openSession(active.cwd).catch(console.error
 listen("close-tab", () => active?.close());
 listen("archive-thread", () => active?.archive());
 
-// Ctrl+W closes the tab; Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order.
+// Ctrl+W closes the tab; next/prev tab (Ctrl+Tab / Ctrl+Shift+Tab) cycle tabs in MRU order; Cmd+L picks a model.
+// Not while a modal (Settings, picker) is open: Settings may be recording a shortcut.
 document.addEventListener(
   "keydown",
   (ev) => {
-    if (!ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (ev.key.toLowerCase() === "w") {
+    if (document.querySelector("dialog[open]")) return;
+    if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.code === "KeyW") {
       ev.preventDefault();
       active?.close();
-    } else if (ev.key === "Tab") {
+    } else if (matches(ev, "nextTab") || matches(ev, "prevTab")) {
       ev.preventDefault();
       if (!mru.length) return;
       cycle ??= { list: [...mru], i: 0 };
       const n = cycle.list.length;
-      cycle.i = (cycle.i + (ev.shiftKey ? n - 1 : 1)) % n;
+      cycle.i = (cycle.i + (matches(ev, "prevTab") ? n - 1 : 1)) % n;
       activate(cycle.list[cycle.i], false);
+    } else if (matches(ev, "model")) {
+      ev.preventDefault();
+      active?.pickModel();
     }
   },
   true,
@@ -697,10 +1040,12 @@ function endCycle() {
   cycle = undefined;
   if (t && tabs.get(t.id) === t) activate(t);
 }
-document.addEventListener("keyup", (ev) => ev.key === "Control" && endCycle());
+// The cycle commits once the shortcut's modifiers are released.
+document.addEventListener("keyup", (ev) => cycle && !held(ev, "nextTab") && !held(ev, "prevTab") && endCycle());
 window.addEventListener("blur", endCycle);
 
 listen<{ tab: number; msg: Msg }>("rpc", ({ payload: { tab, msg } }) => {
+  if (retired.has(tab)) return;
   const t = tabs.get(tab);
   if (t) t.onEvent(msg);
   else early.set(tab, [...(early.get(tab) ?? []), msg]);
@@ -712,6 +1057,7 @@ listen<{ tab: number; line: string }>("rpc-stderr", ({ payload: { tab, line } })
 });
 listen<{ tab: number; code: number | null }>("rpc-exit", ({ payload: { tab, code } }) => {
   early.delete(tab);
+  if (retired.delete(tab)) return;
   const t = tabs.get(tab);
   if (t) t.onExit(code);
   else pendingExit.set(tab, code);

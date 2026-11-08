@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, MessageSquare, Plus, SquarePen, Star, X, createElement } from "lucide";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, MessageSquare, Plus, SquarePen, Star, createElement } from "lucide";
 import { closeSession, openSession, sessionStates } from "./chat";
 import { el } from "./dom";
 import "./settings";
@@ -52,7 +52,7 @@ function sessionRow(s: Session, archived: boolean) {
   row.append(
     archived
       ? button(createElement(ArchiveRestore, { class: "icon" }), "Restore", () => invoke("archive_session", { id: s.id, archived: false }))
-      : button(createElement(X, { class: "icon" }), "Archive", async () => {
+      : button(createElement(Archive, { class: "icon" }), "Archive", async () => {
           await invoke("archive_session", { id: s.id, archived: true });
           closeSession(s.file);
         }),
@@ -120,6 +120,18 @@ function render(snap: Snapshot) {
     foldersEl.replaceChildren(box);
   } else foldersEl.replaceChildren(...snap.folders.map(folderBox));
   applyStates();
+  summarize(snap);
+}
+
+// Generate AI titles in the background for recent sessions that changed.
+const summarized = new Map<string, number>(); // file -> modified when last asked
+function summarize(snap: Snapshot) {
+  for (const s of [...snap.folders.flatMap((f) => f.recent), ...snap.chats.recent]) {
+    if (summarized.get(s.file) === s.modified) continue;
+    summarized.set(s.file, s.modified);
+    invoke<string | null>("summary_refresh", { file: s.file })
+      .then((t) => t && t !== s.title && refresh(), console.warn);
+  }
 }
 
 // Mirror open tabs' state onto their sidebar rows.

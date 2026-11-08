@@ -43,7 +43,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - `src/chat.ts`: `openSession(cwd, file?)` spawns a tab (or focuses the one already open for `file`), loads history with `get_messages`, then renders `rpc` events live. Sidebar: click a recent session to resume, pen icon for a new session
   - No send button: Enter sends (steers while running), Shift+Enter is a newline, Esc stops a run (`abort`)
   - Dialog `extension_ui_request`s render inline (select/confirm/input/editor + Cancel); `notify` shows as a note
-  - [x] One-line AI summary of what the user asked for, above a saved thread's log: the saved one shows at once, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
+  - [x] One-line AI summary of what the user asked for, above a saved thread's log: the saved one shows at once, cached in `thread-summaries-long-v1.json` (≤15 words, info icon on a dark blue bar) and refreshed in the background when the thread changed; a ≤7-word version (`thread-summaries-v6.json`) is the sidebar thread title (an explicit session name wins), generated for recent threads that lack one
   - [x] Tab shortcuts: Ctrl+Tab / Ctrl+Shift+Tab cycle tabs in MRU order (Cmd+Tab is the OS app switcher), Cmd+N opens a new thread like the active tab, Cmd+W closes the tab, Cmd+Shift+X archives and closes the thread (Cmd+X is Cut; needs the archive item in m2)
   - [x] Prompt shortcuts: Up/Down recall earlier prompts, Opt+Q queues the prompt until the current run finishes (Enter steers; Cmd+Q quits the app), Cmd+V pastes a screenshot into the prompt (click a thumbnail to remove it)
 - [x] **5.** Add per-session state and animations
@@ -59,9 +59,12 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 - [x] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
   - `src/styles.css` `:root` vars: bg `#1f2227`, panel `#282b32`, border `#393d47`, text `#ffffff`/`#9c9ea3`, accent/warn Tangerine `#f06c00`, running spinner Iris `#00b9e4`, error `#eb9e9b`/`#d63d36`
   - Open Sans bundled via `@fontsource-variable/open-sans` (`@import` in `styles.css`; no network)
-- [ ] **9.** Support pi slash commands in the prompt box (`/model`, `/thinking`, `/new`, `/name`, `/session`, `/compact`, `/clone`, `/copy`, `/export`, `/quit`), mapped to their RPC commands; extension/template/skill commands pass through as prompts; TUI-only ones (`/tree`, `/fork`, `/settings`, ...) show a note
-  - Shift+Tab in the prompt cycles the thinking level; Cmd+L opens the model picker
+- [x] **9.** Support pi slash commands in the prompt box (`/model`, `/thinking`, `/new`, `/name`, `/session`, `/compact`, `/clone`, `/copy`, `/export`, `/quit`), mapped to their RPC commands; extension/template/skill commands pass through as prompts; TUI-only ones (`/tree`, `/fork`, `/settings`, ...) show a note
+  - `ChatTab.command()` in `src/chat.ts`. `/model [provider/id]` and `/thinking [level]` switch at once on an exact match, else open `src/picker.ts` (filterable modal); `/hotkeys` opens Settings; `/quit` closes the tab; `/reload` restarts the tab's pi on the same session (no RPC reload); `/export` is HTML only. A TUI-only name that an extension registers (`get_commands`) passes through
+  - Typing `/name` shows hints above the prompt (built-ins + `get_commands`, prefix matches first): Up/Down move, Tab or Enter completes, Esc hides
+  - Shift+Tab in the prompt cycles the thinking level; Cmd+L (or clicking the footer model) opens the model picker
   - Settings lists the keyboard shortcuts (m4 and this one) and lets each be rebound, with Restore defaults
+  - `src/keys.ts`: combos are `Ctrl+Alt+Shift+Cmd+<KeyboardEvent.code>` (localStorage `keys`), also valid menu accelerators; New/Close/Archive stay native menu items, rebound via `set_accelerator` (menu shortcuts are off while recording). Ctrl+W stays a fixed alias for Close tab
 - [ ] **10.** Package the app as an installable bundle
 - [ ] **11.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
   - 11.1 An `axum` HTTP + WebSocket server in the Rust backend (`web.rs`, port 8765 in `web.json`) serves the built UI through Tauri's asset resolver, exposes the browser-safe commands as `POST /api/<command>`, and pushes `rpc`, `rpc-exit`, `rpc-stderr`, and `sessions-changed` over `/ws`

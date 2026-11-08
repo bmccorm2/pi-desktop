@@ -126,6 +126,8 @@ pub struct Session {
     pub cwd: String,
     pub title: String,
     pub modified: u64, // ms since epoch
+    #[serde(skip)]
+    named: bool, // title is an explicit session name (beats the AI summary)
 }
 
 // Splits on LF only (U+2028 safe). Only lines that can matter get JSON-parsed.
@@ -182,6 +184,7 @@ fn parse(file: &Path, modified: u64) -> Option<Session> {
         }
     }
     let (id, cwd) = header?;
+    let named = name.is_some();
     let title = name
         .or(prompt.filter(|p| !p.is_empty()))
         .unwrap_or_else(|| "(untitled)".into());
@@ -191,6 +194,7 @@ fn parse(file: &Path, modified: u64) -> Option<Session> {
         cwd,
         title,
         modified,
+        named,
     })
 }
 
@@ -258,6 +262,7 @@ pub struct Snapshot {
 fn list(
     cwd: &str,
     archived: &HashSet<&str>,
+    summaries: &crate::summary::Cache,
     cache: &mut CacheMap,
     seen: &mut HashSet<PathBuf>,
 ) -> SessionList {
@@ -265,6 +270,11 @@ fn list(
         .into_iter()
         .filter(|s| s.cwd == cwd)
         .collect();
+    for s in all.iter_mut().filter(|s| !s.named) {
+        if let Some((_, t)) = summaries.get(&s.file) {
+            s.title = t.clone();
+        }
+    }
     all.sort_by(|a, b| {
         b.modified
             .cmp(&a.modified)
@@ -282,6 +292,7 @@ fn list(
 fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
     let cfg = load_config(dir)?;
     let archived: HashSet<&str> = cfg.archived.iter().map(String::as_str).collect();
+    let summaries = crate::summary::load_in(dir);
     let mut cache = cache.0.lock().unwrap();
     let mut seen = HashSet::new();
     let pinned: HashSet<String> = cfg.pinned.iter().map(|p| normalize(p)).collect();
@@ -297,12 +308,12 @@ fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
         .into_iter()
         .map(|path| Folder {
             starred: pinned.contains(&path),
-            sessions: list(&path, &archived, &mut cache, &mut seen),
+            sessions: list(&path, &archived, &summaries, &mut cache, &mut seen),
             path,
         })
         .collect();
     let chat_dir = normalize(&dir.join("chat").to_string_lossy());
-    let chats = list(&chat_dir, &archived, &mut cache, &mut seen);
+    let chats = list(&chat_dir, &archived, &summaries, &mut cache, &mut seen);
     cache.retain(|k, _| seen.contains(k));
     Ok(Snapshot {
         folders,
