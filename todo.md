@@ -64,13 +64,19 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 - [ ] **7.** Add toast notifications that focus the tab when clicked
 - [ ] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
 - [ ] **9.** Support pi slash commands in the prompt box (`/model`, `/thinking`, `/new`, `/name`, `/session`, `/compact`, `/clone`, `/copy`, `/export`, `/quit`), mapped to their RPC commands; extension/template/skill commands pass through as prompts; TUI-only ones (`/tree`, `/fork`, `/settings`, ...) show a note
-- [ ] **10.** Package the app as an installable bundle
-- [ ] **11.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
-  - 11.1 An `axum` HTTP + WebSocket server in the Rust backend (`web.rs`, port 8765 in `web.json`) serves the built UI through Tauri's asset resolver, exposes the browser-safe commands as `POST /api/<command>`, and pushes `rpc`, `rpc-exit`, `rpc-stderr`, and `sessions-changed` over `/ws`
-  - 11.2 `src/transport.ts`: Tauri `invoke`/`listen` when `window.__TAURI_INTERNALS__` exists, otherwise fetch/WebSocket
-  - 11.3 A browser attaches to running tabs: `rpc_tabs` lists them, and history comes from `get_messages` rather than a replay buffer (bounded memory, and it includes history from before the process started); a message already streaming shows from the next delta
-  - 11.4 Web fallbacks: browser notifications instead of toasts, no Dock badge or sound setting, a typed path (`add_folder`) instead of the folder dialog, no Open in VS Code
-  - 11.5 Security: binds `127.0.0.1` only; a 256-bit bearer token (in the link's URL fragment, kept in localStorage) is required on every API and socket call; Origin must match Host; non-loopback Host or `X-Forwarded-Host` is rejected unless Settings → Allow remote access (through a TLS tunnel) is on
+- [ ] **10.** Settings dialog (gear, bottom-left) with the Notifications group: Allow toast notifications, Badge Dock icon when done (localStorage)
+- [ ] **11.** Archive folder threads: X on hover, per-folder Archived list to restore (ids in `config.json`; the backend already filters `archived`)
+- [ ] **12.** Chat mode: Chat/Code switch; chats run `pi --no-tools` in the app data `chat` folder with their own recent list and archive X
+- [ ] **13.** One-line AI summary above a saved thread's log, cached in `thread-summaries-v4.json` and refreshed in the background when the thread changed
+- [ ] **14.** Keyboard shortcuts (see the v1 feature list)
+- [ ] **15.** Settings lists the keyboard shortcuts and lets each be rebound, with Restore defaults
+- [ ] **16.** Package the app as an installable bundle
+- [ ] **17.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
+  - 17.1 An `axum` HTTP + WebSocket server in the Rust backend (`web.rs`, port 8765 in `web.json`) serves the built UI through Tauri's asset resolver, exposes the browser-safe commands as `POST /api/<command>`, and pushes `rpc`, `rpc-exit`, `rpc-stderr`, and `sessions-changed` over `/ws`
+  - 17.2 `src/transport.ts`: Tauri `invoke`/`listen` when `window.__TAURI_INTERNALS__` exists, otherwise fetch/WebSocket
+  - 17.3 A browser attaches to running tabs: `rpc_tabs` lists them, and history comes from `get_messages` rather than a replay buffer (bounded memory, and it includes history from before the process started); a message already streaming shows from the next delta
+  - 17.4 Web fallbacks: browser notifications instead of toasts, no Dock badge or sound setting, a typed path (`add_folder`) instead of the folder dialog, no Open in VS Code
+  - 17.5 Security: binds `127.0.0.1` only; a 256-bit bearer token (in the link's URL fragment, kept in localStorage) is required on every API and socket call; Origin must match Host; non-loopback Host or `X-Forwarded-Host` is rejected unless Settings → Allow remote access (through a TLS tunnel) is on
 
 ## Open questions (resolve during the build)
 
