@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { FolderClosed, FolderOpen, Plus, Star, createElement } from "lucide";
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number }
 interface SessionList { recent: Session[]; archived: Session[] }
@@ -16,8 +17,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = "
   return e;
 }
 
-function button(label: string, title: string, onClick: () => Promise<unknown>) {
-  const b = el("button", "icon-btn", label);
+function button(label: string | Node, title: string, onClick: () => Promise<unknown>) {
+  const b = el("button", "icon-btn");
+  b.append(label);
   b.type = "button";
   b.title = title;
   b.onclick = async (ev) => {
@@ -35,18 +37,34 @@ function ago(ms: number) {
   return `${Math.round(m / 1440)}d`;
 }
 
+const collapsed = new Set<string>(JSON.parse(localStorage.getItem("collapsed") ?? "[]"));
+
 function render(snap: Snapshot) {
   foldersEl.replaceChildren(
     ...snap.folders.map((f) => {
       const box = el("section", "folder");
       const head = el("div", "folder-head");
       head.title = f.path;
+      let folderIcon = createElement(FolderOpen);
+      const setCollapsed = (c: boolean) => {
+        box.classList.toggle("collapsed", c);
+        const next = createElement(c ? FolderClosed : FolderOpen, { class: "icon folder-icon" });
+        folderIcon.replaceWith(next);
+        folderIcon = next;
+      };
+      head.onclick = () => {
+        if (!collapsed.delete(f.path)) collapsed.add(f.path);
+        localStorage.setItem("collapsed", JSON.stringify([...collapsed]));
+        setCollapsed(collapsed.has(f.path));
+      };
       head.append(
+        folderIcon,
         el("span", "folder-name", f.path.split("/").pop() || f.path),
-        button(f.starred ? "★" : "☆", f.starred ? "Unstar" : "Star", () =>
+        button(createElement(Star, { class: f.starred ? "icon star on" : "icon star" }), f.starred ? "Unstar" : "Star", () =>
           invoke("star_folder", { path: f.path, starred: !f.starred })),
       );
       if (!f.starred) head.append(button("×", "Close", () => invoke("close_folder", { path: f.path })));
+      setCollapsed(collapsed.has(f.path));
       box.append(head);
       for (const s of f.recent) {
         const row = el("div", "session");
@@ -85,7 +103,9 @@ async function refresh() {
   }
 }
 
-document.querySelector("#open-folder")!.addEventListener("click", async () => {
+const openBtn = document.querySelector("#open-folder")!;
+openBtn.append(createElement(Plus, { class: "icon" }));
+openBtn.addEventListener("click", async () => {
   const path = await open({ directory: true });
   if (typeof path === "string") {
     await invoke("open_folder", { path }).catch(showError);

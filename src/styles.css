@@ -129,6 +129,28 @@ body {
   gap: 2px;
   padding: 4px 8px 4px 12px;
   font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.folder-icon {
+  flex: none;
+  margin-right: 6px;
+  color: var(--text-dim);
+}
+
+.icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.star.on {
+  fill: currentColor;
+}
+
+.folder.collapsed .session {
+  display: none;
 }
 
 .folder-name {
@@ -144,7 +166,7 @@ body {
   background: none;
   border: none;
   border-radius: 4px;
-  padding: 0 5px;
+  padding: 2px 5px;
   cursor: pointer;
 }
 
@@ -156,7 +178,7 @@ body {
 .session {
   display: flex;
   gap: 8px;
-  padding: 3px 12px 3px 22px;
+  padding: 3px 12px 3px 44px;
   color: var(--text-dim);
   white-space: nowrap;
   cursor: pointer;
