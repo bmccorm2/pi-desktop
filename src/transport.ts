@@ -17,14 +17,29 @@ if (!TAURI) {
 }
 const token = () => localStorage.getItem(TOKEN) ?? "";
 
+// Sign-in form: a real username/password form so password managers offer to save and autofill the
+// token (a home screen app has its own storage, so it can't reuse Safari's). Takes a token or the link.
 function unauthorized() {
-  document.body.replaceChildren(
-    Object.assign(document.createElement("div"), {
-      className: "web-denied",
-      textContent: "Not authorized. Open the link from pi-desktop → Settings → Web access.",
-    }),
-  );
+  if (document.querySelector(".web-denied")) return;
+  const form = document.createElement("form");
+  form.className = "web-denied";
+  form.innerHTML = `
+    <h2>pi-desktop</h2>
+    <p>Paste the token or link from pi-desktop → Settings → Web access.</p>
+    <input type="text" name="username" autocomplete="username" value="pi-desktop" readonly aria-hidden="true" tabindex="-1" class="web-user" />
+    <input type="password" name="password" autocomplete="current-password" placeholder="Token" required />
+    <button class="btn" type="submit">Sign in</button>`;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const v = (form.elements.namedItem("password") as HTMLInputElement).value.trim();
+    const m = /([0-9a-f]{64})/i.exec(v);
+    if (!m) return alert("That isn't a token.");
+    localStorage.setItem(TOKEN, m[1].toLowerCase());
+    location.reload();
+  };
+  document.body.replaceChildren(form);
 }
+if (!TAURI && !token()) unauthorized();
 
 type Handler = (e: { payload: any }) => void;
 const handlers = new Map<string, Set<Handler>>();

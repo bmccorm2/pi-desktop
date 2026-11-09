@@ -1,5 +1,5 @@
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Star, createElement } from "lucide";
-import { activeFile, attachTabs, closeSession, openSession, sessionStates } from "./chat";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Star, X, createElement } from "lucide";
+import { activeFile, activeTab, attachTabs, closeSession, openSession, sessionStates, syncTitles, unreadFiles } from "./chat";
 import { el } from "./dom";
 import "./settings";
 import "./toast";
@@ -99,11 +99,20 @@ function folderBox(f: Folder) {
     folderIcon,
     el("span", "folder-name", f.path.split("/").pop() || f.path),
     button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
+  );
+  // VS Code opens on the host, so only offer it in the app, not over web access.
+  if (TAURI) head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VS Code", () =>
+    invoke("open_in_vscode", { path: f.path })));
+  head.append(
     button(createElement(Star, { class: f.starred ? "icon star on" : "icon star" }), f.starred ? "Unstar" : "Star", () =>
       invoke("star_folder", { path: f.path, starred: !f.starred })),
   );
-  if (f.starred) head.prepend(dragHandle(box));
-  else head.append(button("×", "Close", () => invoke("close_folder", { path: f.path })));
+  // Starred and open folders get the same slots (drag handle left, Close right) so icons line up.
+  const drag = dragHandle(box);
+  const close = button(createElement(X, { class: "icon" }), "Close", () => invoke("close_folder", { path: f.path }));
+  (f.starred ? close : drag).classList.add("slot-hidden");
+  head.prepend(drag);
+  head.append(close);
   box.dataset.path = f.path;
   box.classList.toggle("starred", f.starred);
   setCollapsed(collapsed.has(f.path));
@@ -166,8 +175,9 @@ function render(snap: Snapshot) {
 
 // Generate AI titles in the background for recent sessions that changed (named ones keep their name).
 const summarized = new Map<string, number>(); // file -> modified when last asked
+const allRecent = (snap: Snapshot) => [...snap.folders.flatMap((f) => f.recent), ...snap.chats.recent];
 function summarize(snap: Snapshot) {
-  for (const s of [...snap.folders.flatMap((f) => f.recent), ...snap.chats.recent]) {
+  for (const s of allRecent(snap)) {
     if (s.named || summarized.get(s.file) === s.modified) continue;
     summarized.set(s.file, s.modified);
     invoke<string | null>("summary_refresh", { file: s.file })
@@ -175,18 +185,38 @@ function summarize(snap: Snapshot) {
   }
 }
 
-// Mirror open tabs' state onto their sidebar rows, and highlight the active tab's thread.
+// Mirror open tabs' state onto their sidebar rows (and sidebar titles onto tabs), and highlight the active tab's thread.
 function applyStates() {
   const states = sessionStates();
   const current = activeFile();
+  const unread = unreadFiles();
   foldersEl.querySelectorAll<HTMLElement>(".session[data-file]").forEach((row) => {
     row.classList.toggle("current", row.dataset.file === current);
+    row.classList.toggle("unread", unread.has(row.dataset.file!));
     const s = states.get(row.dataset.file!);
     if (s) row.dataset.state = s;
     else delete row.dataset.state;
   });
+  if (last) syncTitles(new Map(allRecent(last).map((s) => [s.file, s.title])));
 }
 document.addEventListener("tab-state", applyStates);
+
+// Switching to a tab shows its sidebar section (Chat for the chat dir, else Code).
+let lastTab: number | undefined;
+function followTab() {
+  const t = activeTab();
+  if (!t || t.id === lastTab || !last) return;
+  lastTab = t.id;
+  setMode(t.cwd.replace(/\/+$/, "") === last.chat_dir ? "chat" : "code");
+}
+document.addEventListener("tab-state", followTab);
+
+function setMode(m: string) {
+  if (m === mode) return;
+  mode = m;
+  localStorage.setItem("mode", mode);
+  if (last) render(last);
+}
 
 function showError(e: unknown) {
   console.error(e);
@@ -201,6 +231,7 @@ async function refresh() {
   pending = true;
   try {
     render(await invoke<Snapshot>("list_folders"));
+    followTab(); // tabs restored before the first snapshot
   } catch (e) {
     showError(e);
   } finally {
@@ -223,14 +254,10 @@ newChatBtn.addEventListener("click", () => last && openSession(last.chat_dir).ca
 
 document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => {
   b.prepend(createElement(b.dataset.mode === "chat" ? MessageSquare : Code, { class: "icon" }));
-  b.addEventListener("click", () => {
-    mode = b.dataset.mode!;
-    localStorage.setItem("mode", mode);
-    if (last) render(last);
-  });
+  b.addEventListener("click", () => setMode(b.dataset.mode!));
 });
 
-// Drag the sidebar's right edge to resize; width persists. Double-click resets.
+// Drag the sidebar's inner edge to resize; width persists. Double-click resets.
 const sidebar = document.querySelector<HTMLElement>("#sidebar")!;
 const resizer = el("div", "sidebar-resizer");
 sidebar.append(resizer);
@@ -241,7 +268,8 @@ resizer.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   resizer.setPointerCapture(e.pointerId);
   document.body.classList.add("resizing");
-  const move = (ev: PointerEvent) => setWidth(ev.clientX);
+  const move = (ev: PointerEvent) =>
+    setWidth(document.body.classList.contains("sidebar-right") ? window.innerWidth - ev.clientX : ev.clientX);
   resizer.addEventListener("pointermove", move);
   resizer.addEventListener("pointerup", () => {
     resizer.removeEventListener("pointermove", move);

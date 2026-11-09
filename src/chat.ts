@@ -69,6 +69,14 @@ function argSummary(args: Msg): string {
   return typeof a === "string" ? a : JSON.stringify(args);
 }
 
+// Full arguments for the expanded card body (strings shown raw).
+function argDetail(args: Msg): string {
+  if (!args || typeof args !== "object") return "";
+  return Object.entries(args)
+    .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v, null, 2)}`)
+    .join("\n");
+}
+
 const MAX_OUT = 20000;
 function clip(s: string) {
   return s.length > MAX_OUT ? s.slice(0, MAX_OUT) + `\n… (${s.length - MAX_OUT} more chars)` : s;
@@ -89,12 +97,15 @@ function fmtDuration(ms: number) {
 }
 
 const dataUrl = (im: Image) => `data:${im.mimeType};base64,${im.data}`;
-// Brief "Copied" toast in the top-right corner.
+// Brief "Copied" toast in the top-right corner of the active chat log.
 let copyToast: HTMLElement | undefined;
 let copyTimer = 0;
 function copy(text: string) {
   return navigator.clipboard.writeText(text).then(() => {
     copyToast ??= document.body.appendChild(el("div", "copy-toast", "Copied to clipboard"));
+    const r = active?.log.getBoundingClientRect();
+    copyToast.style.top = `${(r?.top ?? 0) + 12}px`;
+    copyToast.style.right = `${innerWidth - (r?.right ?? innerWidth) + 16}px`;
     copyToast.hidden = false;
     clearTimeout(copyTimer);
     copyTimer = window.setTimeout(() => (copyToast!.hidden = true), 1500);
@@ -125,6 +136,25 @@ function thumb(im: Image) {
   const img = el("img", "thumb");
   img.src = dataUrl(im);
   return img;
+}
+
+// Skill expansions arrive as `<skill name="x" ...>body</skill>` before the user's text; show them as a collapsed card.
+function splitSkills(raw: string) {
+  const skills: { name: string; body: string }[] = [];
+  let text = raw.replace(/^\s*<\/skill>/, "");
+  for (let m; (m = text.match(/^\s*<skill name="([^"]+)"[^>]*>([\s\S]*?)<\/skill>\s*/)); ) {
+    skills.push({ name: m[1], body: m[2].trim() });
+    text = text.slice(m[0].length);
+  }
+  return { skills, text: text.trim() };
+}
+
+function skillCard(name: string, body: string) {
+  const card = el("details", "tool ok");
+  const head = el("summary", "tool-head");
+  head.append(el("span", "tool-name", "skill"), el("span", "tool-args", name));
+  card.append(head, el("pre", "tool-out", clip(body)));
+  return card;
 }
 
 // Slash commands handled here (the rest go to pi as prompts: extension commands, templates, skills).
@@ -165,9 +195,19 @@ export function sessionStates() {
   return m;
 }
 
+/** Session files of open tabs whose last response hasn't been seen yet. */
+export function unreadFiles() {
+  return new Set([...tabs.values()].filter((t) => t.unread && t.file).map((t) => t.file!));
+}
+
 /** Session file of the active tab, if any. */
 export function activeFile() {
   return active?.file;
+}
+
+/** Id and cwd of the active tab, if any. */
+export function activeTab() {
+  return active && { id: active.id, cwd: active.cwd };
 }
 
 /** Live state of each open tab, keyed by tab id (includes tabs with no file yet). */
@@ -179,6 +219,14 @@ export function tabStates() {
 export function tabInfo(id: number) {
   const t = tabs.get(id);
   return t && { title: t.label.textContent ?? "", active: t === active };
+}
+
+/** Retitles open tabs to match their sidebar rows (`titles`: session file -> title). */
+export function syncTitles(titles: Map<string, string>) {
+  for (const t of tabs.values()) {
+    const s = t.file && titles.get(t.file);
+    if (s) t.label.textContent = s;
+  }
 }
 
 export function focusTab(id: number) {
@@ -193,7 +241,9 @@ class ChatTab {
   histIdx = 0; // == history.length when not recalling
   draft = ""; // what was typed before recalling
   images: Image[] = []; // pasted, sent with the next prompt
+  pastes = new Map<string, string>(); // marker shown in the prompt -> long pasted text it stands for
   running = false;
+  unread = false; // finished while not on screen; cleared when the tab is viewed
   exited = false;
   dialogs = new Set<string>(); // unanswered dialog request ids
   queue?: Msg[]; // events held while history loads (see load)
@@ -202,6 +252,7 @@ class ChatTab {
   cur?: HTMLElement; // streaming assistant message
   blocks = new Map<number, Block>(); // its content blocks by contentIndex
   tools = new Map<string, HTMLElement>(); // tool cards by toolCallId
+  bashOut?: HTMLElement; // output of the running `!` command
   model?: Msg; // from get_state (showModel)
   thinkingLevel?: string;
   extCommands = new Set<string>(); // from get_commands; these shadow TUI_ONLY
@@ -260,6 +311,9 @@ class ChatTab {
       } else if (matches(ev, "queue")) {
         ev.preventDefault();
         this.send(true);
+      } else if (matches(ev, "stop") && this.bashOut) {
+        ev.preventDefault();
+        this.rpc({ type: "abort_bash" }).catch((e) => this.note(String(e), "error"));
       } else if (matches(ev, "stop") && this.running) {
         ev.preventDefault();
         this.abort();
@@ -294,7 +348,9 @@ class ChatTab {
     action("stop-btn", "Stop", Square, () => this.abort());
     action("send-btn", "Send", ArrowUp, () => this.send());
     box.append(this.attach, this.input, actions);
-    box.onclick = (ev) => ev.target === box && this.input.focus();
+    box.onclick = (ev) => {
+      if (ev.target === box) this.input.focus();
+    };
     composer.append(this.hints, box);
     this.footer.append(this.fTimer, this.fStats, this.fCwd, this.fModel);
     this.fModel.title = "Choose model";
@@ -365,6 +421,15 @@ class ChatTab {
 
   paste(ev: ClipboardEvent) {
     const dt = ev.clipboardData;
+    // Long text pastes show as a one-line marker; send() swaps the full text back in.
+    const text = dt?.getData("text/plain") ?? "";
+    const lines = text.replace(/\n$/, "").split("\n");
+    if (lines.length > 10) {
+      ev.preventDefault();
+      const marker = `[paste #${this.pastes.size + 1} + ${lines.length - 1} lines]`;
+      this.pastes.set(marker, text);
+      document.execCommand("insertText", false, marker); // keeps undo and fires input
+    }
     const files = Array.from(dt?.items ?? [])
       .filter((i) => i.kind === "file" && i.type.startsWith("image/"))
       .map((i) => i.getAsFile())
@@ -411,6 +476,13 @@ class ChatTab {
     return this.dialogs.size ? "needs-input" : this.running ? "running" : "idle";
   }
 
+  setUnread(u: boolean) {
+    if (this.unread === u) return;
+    this.unread = u;
+    this.btn.classList.toggle("unread", u);
+    stateChanged();
+  }
+
   updateState() {
     const s = this.state;
     if (this.btn.dataset.state === s) return;
@@ -430,21 +502,33 @@ class ChatTab {
       clearInterval(this.timer);
       this.fTimer.classList.remove("running");
     }
+    if (r) this.setUnread(false);
+    else if (this.running && (this !== active || !document.hasFocus())) this.setUnread(true);
     this.running = r;
     this.updateState();
   }
 
   // While a run is going, Enter steers and Opt+Q (`queue`) waits for the run to finish.
   async send(queue = false) {
-    const message = this.input.value.trim();
+    const raw = this.input.value;
+    let full = raw;
+    for (const [marker, text] of this.pastes) full = full.split(marker).join(text);
+    const message = full.trim();
     const saved = this.images;
     if ((!message && !saved.length) || this.exited) return;
     const [, name, arg = ""] = /^\/(\S+)\s*([\s\S]*)$/.exec(message) ?? [];
     this.showHints([]);
     if (name && (BUILTIN.has(name) || (TUI_ONLY.has(name) && !this.extCommands.has(name)))) {
       this.input.value = "";
+      this.pastes.clear();
       this.remember(message);
       return this.command(name, arg.trim());
+    }
+    // `!cmd` runs in the shell without prompting the model; `!!cmd` also keeps the output out of its context (as in pi).
+    const bang = /^(!!?)\s*([\s\S]+)$/.exec(message);
+    if (bang && !saved.length) {
+      this.pastes.clear();
+      return this.bash(bang[2], bang[1] === "!!");
     }
     const behavior = this.running ? (queue ? "followUp" : "steer") : undefined;
     this.follow = true;
@@ -457,12 +541,45 @@ class ChatTab {
         ...(saved.length ? { images: saved.map((im) => ({ type: "image", ...im })) } : {}),
         ...(behavior ? { streamingBehavior: behavior } : {}),
       });
+      this.pastes.clear();
     } catch (e) {
       this.note(String(e), "error");
-      this.input.value = message;
+      this.input.value = raw;
       this.setImages(saved);
     }
     this.stick();
+  }
+
+  async bash(command: string, excludeFromContext: boolean) {
+    if (this.bashOut) return this.note("A shell command is already running (Esc stops it)", "error");
+    this.input.value = "";
+    this.remember(`${excludeFromContext ? "!!" : "!"}${command}`);
+    this.follow = true;
+    const card = this.bashCard(command, "");
+    card.classList.add("running");
+    card.open = true;
+    const out = (this.bashOut = card.querySelector<HTMLElement>(".tool-out")!);
+    this.stick();
+    try {
+      const r = await this.rpc({ type: "bash", command, ...(excludeFromContext ? { excludeFromContext } : {}) });
+      out.textContent = clip(r.output ?? "");
+      card.classList.add(r.exitCode || r.cancelled ? "error" : "ok");
+    } catch (e) {
+      card.classList.add("error");
+      this.note(String(e), "error");
+    }
+    card.classList.remove("running");
+    this.bashOut = undefined;
+    this.stick();
+  }
+
+  bashCard(command: string, output: string) {
+    const card = el("details", "tool");
+    const head = el("summary", "tool-head");
+    head.append(el("span", "tool-name", "$"), el("span", "tool-args", command));
+    card.append(head, el("pre", "tool-out", clip(output)));
+    this.inner.append(card);
+    return card;
   }
 
   remember(text: string) {
@@ -743,6 +860,7 @@ class ChatTab {
     tabs.delete(this.id);
     mru = mru.filter((t) => t !== this);
     cycle = undefined;
+    switcher.remove();
     stateChanged();
     this.btn.remove();
     this.pane.remove();
@@ -775,13 +893,14 @@ class ChatTab {
       card = el("details", "tool");
       const head = el("summary", "tool-head");
       head.append(el("span", "tool-name"), el("span", "tool-args"));
-      card.append(head, el("pre", "tool-out"));
+      card.append(head, el("pre", "tool-in"), el("pre", "tool-out"));
       this.tools.set(id, card);
     }
     card.querySelector(".tool-name")!.textContent = name;
     const a = card.querySelector<HTMLElement>(".tool-args")!;
     a.textContent = argSummary(args);
     a.title = JSON.stringify(args ?? {}, null, 2);
+    card.querySelector(".tool-in")!.textContent = clip(argDetail(args));
     return card;
   }
 
@@ -825,7 +944,10 @@ class ChatTab {
     switch (m.role) {
       case "user": {
         const parts: Msg[] = Array.isArray(m.content) ? m.content : [];
-        const text = typeof m.content === "string" ? m.content : parts.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+        const raw = typeof m.content === "string" ? m.content : parts.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+        const { skills, text } = splitSkills(raw);
+        for (const s of skills) this.inner.append(skillCard(s.name, s.body));
+        if (!text && skills.length) break;
         const box = this.addMsg("user");
         box.append(el("div", "user-text", text), copyBtn(text));
         const imgs = parts.filter((c) => c.type === "image" && c.data);
@@ -846,11 +968,7 @@ class ChatTab {
         this.toolDone(m.toolCallId, m.isError);
         break;
       case "bashExecution": {
-        const card = el("details", `tool ${m.exitCode || m.cancelled ? "error" : "ok"}`);
-        const head = el("summary", "tool-head");
-        head.append(el("span", "tool-name", "$"), el("span", "tool-args", m.command));
-        card.append(head, el("pre", "tool-out", clip(m.output ?? "")));
-        this.inner.append(card);
+        this.bashCard(m.command, m.output ?? "").classList.add(m.exitCode || m.cancelled ? "error" : "ok");
         break;
       }
       case "custom":
@@ -865,7 +983,7 @@ class ChatTab {
     }
   }
 
-  stream(e: Msg) {
+  stream(e: Msg, partial?: Msg) {
     const box = (this.cur ??= this.addMsg("assistant"));
     const ensure = (kind: "text" | "thinking") => {
       let b = this.blocks.get(e.contentIndex);
@@ -893,11 +1011,17 @@ class ChatTab {
         b.el.querySelector(".thinking-text")!.textContent = b.text;
         break;
       }
-      case "toolcall_start": {
-        const card = this.toolCard(e.id, e.toolName, {});
-        card.classList.add("running");
-        this.blocks.set(e.contentIndex, { el: card, text: "" });
-        box.append(card);
+      case "toolcall_start":
+      case "toolcall_delta": {
+        // Arguments stream in as JSON; the partial message holds them parsed so far.
+        const c = (partial ?? e.partial)?.content?.[e.contentIndex];
+        if (c?.type !== "toolCall") break;
+        const card = this.toolCard(c.id, c.name, c.arguments ?? {});
+        if (!this.blocks.has(e.contentIndex)) {
+          card.classList.add("running");
+          this.blocks.set(e.contentIndex, { el: card, text: "" });
+          box.append(card);
+        }
         break;
       }
       case "toolcall_end":
@@ -966,7 +1090,7 @@ class ChatTab {
         }
         break;
       case "message_update":
-        this.stream(msg.assistantMessageEvent);
+        this.stream(msg.assistantMessageEvent, msg.message);
         break;
       case "message_end":
         if (msg.message?.role === "assistant") {
@@ -985,6 +1109,9 @@ class ChatTab {
       case "tool_execution_end":
         this.toolOutput(msg.toolCallId, msg.result);
         this.toolDone(msg.toolCallId, msg.isError);
+        break;
+      case "bash_execution_update":
+        if (this.bashOut) this.bashOut.textContent = clip(this.bashOut.textContent + msg.delta);
         break;
       case "auto_retry_start":
         this.note(`Retrying (${msg.attempt}/${msg.maxAttempts}): ${msg.errorMessage}`, "warning");
@@ -1039,6 +1166,7 @@ function activate(tab?: ChatTab, track = true) {
     t.pane.hidden = t !== tab;
   }
   emptyEl.hidden = !!tab;
+  tab?.setUnread(false);
   stateChanged(); // the sidebar highlights the active thread
   if (tab) {
     tab.follow = true;
@@ -1046,6 +1174,9 @@ function activate(tab?: ChatTab, track = true) {
   }
   tab?.input.focus();
 }
+
+// The active tab finished while the window was in the background: seen once the window is focused.
+window.addEventListener("focus", () => active?.setUnread(false));
 
 /** Closes the tab showing `file`, if any. */
 export function closeSession(file: string) {
@@ -1118,10 +1249,12 @@ export async function attachTabs() {
   }
 }
 
-// Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+X archive and close.
+// Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+X archive and close,
+// Cmd+L pick a model.
 listen("new-thread", () => active && openSession(active.cwd).catch(console.error));
 listen("close-tab", () => active?.close());
 listen("archive-thread", () => active?.archive());
+listen("model", () => !document.querySelector("dialog[open]") && active?.pickModel());
 
 // Ctrl+W closes the tab; next/prev tab (Ctrl+Tab / Ctrl+Shift+Tab) cycle tabs in MRU order; Cmd+L picks a model.
 // Not while a modal (Settings, picker) is open: Settings may be recording a shortcut.
@@ -1139,7 +1272,8 @@ document.addEventListener(
       const n = cycle.list.length;
       cycle.i = (cycle.i + (matches(ev, "prevTab") ? n - 1 : 1)) % n;
       activate(cycle.list[cycle.i], false);
-    } else if (matches(ev, "model")) {
+      showSwitcher();
+    } else if (!TAURI && matches(ev, "model")) {
       ev.preventDefault();
       active?.pickModel();
     } else if (!TAURI && (matches(ev, "new-thread") || matches(ev, "close-tab") || matches(ev, "archive-thread"))) {
@@ -1152,9 +1286,24 @@ document.addEventListener(
   },
   true,
 );
+// Overlay listing the tabs being cycled, in MRU order, with the current pick highlighted.
+const switcher = el("div", "tab-switcher");
+function showSwitcher() {
+  if (!cycle) return;
+  switcher.replaceChildren(
+    ...cycle.list.map((t, i) => {
+      const row = el("div", i === cycle!.i ? "tab-switcher-row sel" : "tab-switcher-row");
+      row.append(el("span", "", t.label.textContent ?? ""), el("span", "picker-hint", t.cwd.replace(/^\/Users\/[^/]+/, "~")));
+      return row;
+    }),
+  );
+  if (!switcher.isConnected) document.body.append(switcher);
+  switcher.children[cycle.i]?.scrollIntoView({ block: "nearest" });
+}
 function endCycle() {
   const t = cycle?.list[cycle.i];
   cycle = undefined;
+  switcher.remove();
   if (t && tabs.get(t.id) === t) activate(t);
 }
 // The cycle commits once the shortcut's modifiers are released.

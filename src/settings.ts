@@ -4,7 +4,7 @@ import { el } from "./dom";
 import { ACTIONS, type Action, combo, isModifier, keys, label, resetKeys, setKey, syncMenu } from "./keys";
 import { TAURI, invoke, openUrl } from "./transport";
 
-const DEFAULTS = { badgeDone: true, toasts: true, sound: true };
+const DEFAULTS = { badgeDone: true, toasts: true, sound: true, sidebarRight: false };
 type Key = keyof typeof DEFAULTS;
 
 export const settings: typeof DEFAULTS = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") };
@@ -14,6 +14,10 @@ function set(key: Key, value: boolean) {
   localStorage.setItem("settings", JSON.stringify(settings));
   document.dispatchEvent(new Event("settings-changed"));
 }
+
+const applyLayout = () => document.body.classList.toggle("sidebar-right", settings.sidebarRight);
+applyLayout();
+document.addEventListener("settings-changed", applyLayout);
 
 function toggle(key: Key, label: string, hint: string) {
   const row = el("label", "setting");
@@ -79,18 +83,25 @@ showKeys();
 const webLink = el("input", "web-link");
 webLink.readOnly = true;
 webLink.onfocus = () => webLink.select();
-const webCopy = el("button", "btn", "Copy");
-webCopy.type = "button";
-webCopy.onclick = () =>
-  navigator.clipboard.writeText(webLink.value).then(() => {
-    webCopy.textContent = "Copied";
-    setTimeout(() => (webCopy.textContent = "Copy"), 1200);
-  }, console.warn);
+let webToken = "";
+function copyBtn(text: string, value: () => string) {
+  const b = el("button", "btn", text);
+  b.type = "button";
+  b.onclick = () =>
+    navigator.clipboard.writeText(value()).then(() => {
+      b.textContent = "Copied";
+      setTimeout(() => (b.textContent = text), 1200);
+    }, console.warn);
+  return b;
+}
+const webCopy = copyBtn("Copy", () => webLink.value);
+// For the browser sign-in form (e.g. saved in a password manager for a home screen app).
+const tokenCopy = copyBtn("Copy token", () => webToken);
 const webOpen = el("button", "btn", "Open");
 webOpen.type = "button";
 webOpen.onclick = () => openUrl(webLink.value).catch(console.warn);
 const webRow = el("div", "web-row");
-webRow.append(webLink, webCopy, webOpen);
+webRow.append(webLink, webCopy, webOpen, tokenCopy);
 const webError = el("div", "setting-hint web-error");
 const webGroup = group(
   "Web access",
@@ -99,8 +110,9 @@ const webGroup = group(
   webError,
 );
 function loadWeb() {
-  invoke<{ url: string; error?: string }>("web_info").then((w) => {
+  invoke<{ url: string; token: string; error?: string }>("web_info").then((w) => {
     webLink.value = w.url;
+    webToken = w.token;
     webError.textContent = w.error ?? "";
   }, (e) => (webError.textContent = String(e)));
 }
@@ -116,6 +128,7 @@ head.append(el("h2", "", "Settings"), close);
 const body = el("div", "settings-body"); // fills the dialog, so only backdrop clicks hit `dialog`
 body.append(
   head,
+  group("Layout", toggle("sidebarRight", "Sidebar on the right", "Show the sidebar on the right side of the window")),
   group(
     "Notifications",
     toggle("toasts", "Allow toast notifications", "When a session finishes or needs input in the background; click to open it"),
@@ -131,7 +144,9 @@ body.append(
   shortcuts,
 );
 dialog.append(body);
-dialog.onclick = (ev) => ev.target === dialog && dialog.close(); // click on the backdrop
+dialog.onclick = (ev) => {
+  if (ev.target === dialog) dialog.close(); // braces: returning false would cancel clicks inside
+}; // click on the backdrop
 dialog.oncancel = (ev) => document.querySelector(".key-btn.recording") && ev.preventDefault(); // Esc is being recorded
 document.body.append(dialog);
 

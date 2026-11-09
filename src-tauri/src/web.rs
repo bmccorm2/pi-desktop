@@ -260,6 +260,7 @@ async fn pump(mut sock: WebSocket, mut rx: broadcast::Receiver<String>) {
 #[derive(Serialize)]
 pub struct Info {
     url: String,
+    token: String,
     error: Option<String>,
 }
 
@@ -271,6 +272,7 @@ pub fn web_info(web: tauri::State<Web>) -> Info {
             Some(h) => format!("https://{h}/#token={}", web.token),
             None => format!("http://127.0.0.1:{}/#token={}", web.port, web.token),
         },
+        token: web.token.clone(),
         error: web.error.lock().unwrap().clone(),
     }
 }

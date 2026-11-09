@@ -57,7 +57,9 @@ export function pick<T>(items: T[], text: (t: T) => string, o: Opts<T>): Promise
       if (shown[sel] !== undefined) finish(shown[sel]);
     }
   };
-  dlg.onclick = (ev) => ev.target === dlg && dlg.close(); // backdrop
+  dlg.onclick = (ev) => {
+    if (ev.target === dlg) dlg.close(); // backdrop
+  };
 
   const cur = o.current === undefined ? -1 : items.indexOf(o.current);
   if (cur >= 0 && !o.query) sel = cur;

@@ -19,7 +19,7 @@ export const ACTIONS = {
 export type Action = keyof typeof ACTIONS;
 
 // Handled by native menu items (src-tauri/src/lib.rs TAB_ITEMS), not keydown.
-const MENU: Action[] = ["new-thread", "close-tab", "archive-thread"];
+const MENU: Action[] = ["new-thread", "close-tab", "archive-thread", "model"];
 
 const defaults = () => Object.fromEntries(Object.entries(ACTIONS).map(([a, [, k]]) => [a, k])) as Record<Action, string>;
 export const keys: Record<Action, string> = { ...defaults(), ...JSON.parse(localStorage.getItem("keys") ?? "{}") };

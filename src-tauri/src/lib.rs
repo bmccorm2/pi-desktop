@@ -8,10 +8,12 @@ use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{Emitter, Manager};
 
 // Menu items whose id is emitted as a frontend event.
-const TAB_ITEMS: [(&str, &str, &str); 3] = [
+const TAB_ITEMS: [(&str, &str, &str); 4] = [
     ("new-thread", "New Thread", "CmdOrCtrl+N"),
     ("close-tab", "Close Tab", "CmdOrCtrl+W"),
     ("archive-thread", "Archive Thread", "CmdOrCtrl+X"),
+    // Same as /model; a menu item because the page's Cmd+L keydown didn't fire in the app.
+    ("model", "Choose Model", "CmdOrCtrl+L"),
 ];
 
 // Handles to the TAB_ITEMS menu items, so the frontend can rebind their shortcuts.
@@ -66,6 +68,18 @@ fn git_branch(cwd: String) -> Option<String> {
     head.trim().strip_prefix("ref: refs/heads/").map(Into::into)
 }
 
+// Open `path` in VS Code. GUI apps don't inherit the shell PATH, so on macOS go through `open -a`.
+#[tauri::command]
+fn open_in_vscode(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(target_os = "macos")]
+    cmd.args(["-a", "Visual Studio Code"]);
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = std::process::Command::new("code");
+    cmd.arg(&path).spawn().map(drop).map_err(|e| format!("open VS Code: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -114,6 +128,7 @@ pub fn run() {
             summary::summary_get,
             summary::summary_refresh,
             git_branch,
+            open_in_vscode,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
