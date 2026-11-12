@@ -49,6 +49,7 @@ function shortcut(a: Action) {
   b.type = "button";
   b.title = "Click, then press the new shortcut";
   b.onclick = () => {
+    b.focus(); // WebKit doesn't focus buttons on click, so keydowns would never reach it
     b.classList.add("recording");
     b.textContent = "Press keys…";
     syncMenu(true);

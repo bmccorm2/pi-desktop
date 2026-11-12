@@ -53,6 +53,24 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TabMenu)> {
     Ok((menu, TabMenu(items)))
 }
 
+// WKWebView here never fires page keydowns for ⌘ combos without a menu item (⌘↩, ⌘L), so forward every ⌘ keydown
+// as (keyCode, shift, alt, ctrl) and src/keys.ts re-dispatches it. The event itself still goes on to the menu.
+#[cfg(target_os = "macos")]
+fn forward_cmd_keys(app: &tauri::AppHandle) {
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags as F};
+    let app = app.clone();
+    let block = block2::RcBlock::new(move |ev: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+        let e = unsafe { ev.as_ref() };
+        let f = e.modifierFlags();
+        if f.contains(F::Command) {
+            let _ = app.emit("cmd-key", (e.keyCode(), f.contains(F::Shift), f.contains(F::Option), f.contains(F::Control)));
+        }
+        ev.as_ptr()
+    });
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block) };
+    std::mem::forget(monitor); // installed for the app's lifetime
+}
+
 // Current git branch of `cwd` for the chat footer; None outside a repo or on a detached HEAD.
 // Reads `.git/HEAD` (or a worktree's `gitdir:`) instead of spawning git.
 #[tauri::command(async)]
@@ -91,6 +109,8 @@ pub fn run() {
             let (m, items) = menu(app.handle())?;
             app.set_menu(m)?;
             app.manage(items);
+            #[cfg(target_os = "macos")]
+            forward_cmd_keys(app.handle());
             let watcher = sessions::watch(app.handle())?;
             app.manage(watcher);
             let handle = app.handle().clone();

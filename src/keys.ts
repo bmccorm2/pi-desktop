@@ -1,6 +1,6 @@
 // Rebindable keyboard shortcuts (localStorage `keys`). A combo is "Ctrl+Alt+Shift+Cmd+<KeyboardEvent.code>"
 // (modifiers in that order), which is also a valid Tauri menu accelerator.
-import { TAURI, invoke } from "./transport";
+import { TAURI, invoke, listen } from "./transport";
 
 export const ACTIONS = {
   send: ["Send prompt (steers while running)", "Enter"],
@@ -74,3 +74,24 @@ export function resetKeys() {
 }
 
 syncMenu();
+
+// The app's webview drops ⌘ keydowns (src-tauri/src/lib.rs forward_cmd_keys), so Rust forwards them and they're
+// re-dispatched to the focused element. Real ones are dropped so nothing fires twice.
+// macOS virtual key codes 0–53 (ANSI layout), then the rest.
+const MAC_CODES =
+  "A S D F H G Z X C V _ B Q W E R Y T 1 2 3 4 6 5 Equal 9 7 Minus 8 0 BracketRight O U BracketLeft I P Enter L J Quote K Semicolon Backslash Comma Slash N M Period Tab Space Backquote Backspace _ Escape"
+    .split(" ")
+    .map((c) => (c === "_" ? "" : c.length > 1 ? c : /\d/.test(c) ? `Digit${c}` : `Key${c}`));
+const MAC_MORE: Record<number, string> = {
+  76: "Enter", 115: "Home", 116: "PageUp", 117: "Delete", 119: "End", 121: "PageDown",
+  123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp",
+};
+if (TAURI && navigator.platform.startsWith("Mac")) {
+  window.addEventListener("keydown", (ev) => ev.isTrusted && ev.metaKey && ev.stopImmediatePropagation(), true);
+  listen<[number, boolean, boolean, boolean]>("cmd-key", ({ payload: [kc, shiftKey, altKey, ctrlKey] }) => {
+    const code = MAC_MORE[kc] ?? MAC_CODES[kc];
+    if (!code) return;
+    const opts = { code, key: code, metaKey: true, shiftKey, altKey, ctrlKey, bubbles: true, cancelable: true };
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", opts));
+  });
+}
