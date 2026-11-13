@@ -1,11 +1,11 @@
 // Filterable list in a modal: type to filter, Up/Down to move, Enter or click to pick, Esc to cancel.
-import { el } from "./dom";
+import { el, plain } from "./dom";
 
 interface Opts<T> { title: string; current?: T; query?: string; hint?: (t: T) => string }
 
 export function pick<T>(items: T[], text: (t: T) => string, o: Opts<T>): Promise<T | undefined> {
   const dlg = el("dialog", "picker");
-  const input = el("input", "picker-filter");
+  const input = plain(el("input", "picker-filter"));
   input.placeholder = `${o.title}…`;
   input.value = o.query ?? "";
   const list = el("div", "picker-list");

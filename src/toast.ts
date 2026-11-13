@@ -26,6 +26,17 @@ function inApp(tab: number, title: string, body: string) {
   setTimeout(() => t.remove(), 6000);
 }
 
+// Error from a per-item action (e.g. VSCodium missing), without wiping the folder list.
+export function errorToast(e: unknown) {
+  console.error(e);
+  const t = el("button", "toast");
+  t.type = "button";
+  t.append(el("span", "toast-title", "Error"), el("span", "toast-body", String(e)));
+  t.onclick = () => t.remove();
+  stack.prepend(t);
+  setTimeout(() => t.remove(), 6000);
+}
+
 document.addEventListener("tab-state", () => {
   const now = tabStates();
   for (const [id, s] of now) {

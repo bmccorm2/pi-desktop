@@ -7,7 +7,7 @@
   --bg-sidebar: #282b32;
   --bg-elev: #30333b;
   --border: #393d47;
-  --text: #ffffff;
+  --text: #d4d6d9;
   --text-dim: #9c9ea3;
   --accent: #f06c00;
   --warn: #f06c00;
@@ -85,6 +85,31 @@ body.sidebar-right .sidebar-resizer {
 body.resizing {
   cursor: col-resize;
   user-select: none;
+}
+
+/* App title; same height as the tab bar so their borders line up. */
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+body.sidebar-right .sidebar-brand {
+  justify-content: flex-end;
+}
+
+.sidebar-brand b {
+  color: var(--text);
+}
+
+.sidebar-brand .icon {
+  color: var(--accent);
 }
 
 .sidebar-header {
@@ -262,7 +287,19 @@ body.resizing {
 .log {
   flex: 1;
   overflow-y: auto;
+  /* A fixed 10px scrollbar, reserved on both sides, keeps the centered log
+     lined up with the composer (which pads 10px more to match). */
+  scrollbar-gutter: stable both-edges;
   padding: 16px 20px;
+}
+
+.log::-webkit-scrollbar {
+  width: 10px;
+}
+
+.log::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 5px;
 }
 
 .log-inner {
@@ -464,7 +501,9 @@ body.resizing {
 }
 
 .queued {
-  margin-top: 10px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
 }
 
 .queued:empty {
@@ -557,6 +596,11 @@ body.resizing {
   margin-top: 6px;
 }
 
+.msg.user .thumb {
+  max-height: 480px;
+  max-width: 100%;
+}
+
 .prompt-box {
   display: flex;
   flex-direction: column;
@@ -588,10 +632,10 @@ body.resizing {
   display: flex;
   flex-direction: column;
   position: relative; /* anchors .slash-hints */
-  max-width: 900px;
+  max-width: 920px;
   width: 100%;
   margin: 0 auto;
-  padding: 10px 20px 16px;
+  padding: 10px 30px 16px;
 }
 
 /* Session info under the prompt: stats | cwd (branch) | model. */
@@ -628,6 +672,10 @@ body.resizing {
   min-width: 0;
   text-align: center;
   color: var(--text);
+}
+
+.cwd-leaf {
+  display: none; /* phones only */
 }
 
 .prompt {
@@ -699,51 +747,10 @@ body.resizing {
   display: block;
 }
 
-.star.on {
-  color: #f28500; /* tangerine */
-  fill: currentColor;
-}
-
 /* Rule between every pair of folders. */
 .folder + .folder {
   border-top: 2px solid var(--border);
 }
-
-/* Labeled section dividers: above the starred block, and between it and the merely open folders. */
-.folder.starred:first-child,
-.folder.starred + .folder:not(.starred) {
-  position: relative;
-  margin-top: 24px;
-  padding-top: 10px;
-  border-top: 4px solid var(--border);
-}
-
-.folder.starred:first-child {
-  margin-top: 8px;
-}
-
-/* Label sits on the divider's left end, masking that part of the line. */
-.folder.starred:first-child::before,
-.folder.starred + .folder:not(.starred)::before {
-  content: "Open";
-  position: absolute;
-  top: -2px; /* middle of the 4px border */
-  left: 0;
-  transform: translateY(-50%);
-  padding: 0 8px 0 7px; /* head's 2px + drag handle's 5px: lines up with the ☰ icon */
-  background: var(--bg-sidebar);
-  line-height: 1;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-}
-
-.folder.starred:first-child::before {
-  content: "Starred";
-}
-
 
 /* Faint rule between threads, inset to line up with the titles. */
 .session + .session::before {
@@ -764,12 +771,6 @@ body.resizing {
 .folder-head .icon-btn {
   display: flex;
   flex: none;
-}
-
-/* Keeps its space but can't be seen or clicked. */
-.slot-hidden {
-  visibility: hidden;
-  pointer-events: none;
 }
 
 .reordering,
@@ -1208,7 +1209,14 @@ dialog.picker::backdrop {
   white-space: nowrap;
 }
 
-.tab-switcher-row > span:first-child {
+.tab-switcher-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tab-switcher-name > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1221,8 +1229,8 @@ dialog.picker::backdrop {
 /* Slash command hints, above the prompt while typing `/name`. */
 .slash-hints {
   position: absolute;
-  left: 20px;
-  right: 20px;
+  left: 30px;
+  right: 30px;
   bottom: calc(100% - 6px);
   z-index: 5;
   max-height: 260px;
@@ -1277,9 +1285,12 @@ dialog.picker::backdrop {
 }
 
 .web-link {
-  flex: 1;
-  min-width: 0;
+  margin-top: 10px;
   padding: 4px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: all;
   font: 12px ui-monospace, Menlo, monospace;
   color: var(--text-dim);
   background: var(--bg);
@@ -1291,6 +1302,7 @@ dialog.picker::backdrop {
   color: var(--error);
 }
 
+.web-link:empty,
 .web-error:empty {
   display: none;
 }
@@ -1414,11 +1426,6 @@ dialog.picker::backdrop {
     padding: 6px 8px 6px 2px;
   }
 
-  .folder.starred:first-child::before,
-  .folder.starred + .folder:not(.starred)::before {
-    padding-left: 10px; /* wider handle padding here */
-  }
-
   .session {
     padding-top: 9px;
     padding-bottom: 9px;
@@ -1504,8 +1511,14 @@ dialog.picker::backdrop {
     font-size: 11px;
   }
 
-  .footer-cwd {
-    display: none; /* the folder is in the drawer */
+  .footer-cwd .cwd-full,
+  .footer-model .model-extra,
+  .footer-stats .stats-tokens {
+    display: none;
+  }
+
+  .footer-cwd .cwd-leaf {
+    display: inline;
   }
 
   .footer-model {

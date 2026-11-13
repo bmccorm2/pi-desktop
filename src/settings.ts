@@ -81,9 +81,7 @@ shortcuts.append(el("div", "setting-hint", "⌃W also closes the tab; Shift+Ente
 showKeys();
 
 // Web access (app only): the browser link (token in its fragment).
-const webLink = el("input", "web-link");
-webLink.readOnly = true;
-webLink.onfocus = () => webLink.select();
+const webLink = el("div", "web-link"); // truncated; the copy button gives the full URL
 let webToken = "";
 function copyBtn(text: string, value: () => string) {
   const b = el("button", "btn", text);
@@ -95,24 +93,25 @@ function copyBtn(text: string, value: () => string) {
     }, console.warn);
   return b;
 }
-const webCopy = copyBtn("Copy", () => webLink.value);
+const webCopy = copyBtn("Copy", () => webLink.textContent ?? "");
 // For the browser sign-in form (e.g. saved in a password manager for a home screen app).
 const tokenCopy = copyBtn("Copy token", () => webToken);
 const webOpen = el("button", "btn", "Open");
 webOpen.type = "button";
-webOpen.onclick = () => openUrl(webLink.value).catch(console.warn);
+webOpen.onclick = () => openUrl(webLink.textContent ?? "").catch(console.warn);
 const webRow = el("div", "web-row");
-webRow.append(webLink, webCopy, webOpen, tokenCopy);
+webRow.append(webCopy, webOpen, tokenCopy);
 const webError = el("div", "setting-hint web-error");
 const webGroup = group(
   "Web access",
   el("div", "setting-hint", "Use pi-desktop from a browser while the app runs. Anyone with this link can run commands on this Mac."),
+  webLink,
   webRow,
   webError,
 );
 function loadWeb() {
   invoke<{ url: string; token: string; error?: string }>("web_info").then((w) => {
-    webLink.value = w.url;
+    webLink.textContent = w.url;
     webToken = w.token;
     webError.textContent = w.error ?? "";
   }, (e) => (webError.textContent = String(e)));

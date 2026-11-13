@@ -7,7 +7,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 - **Stack**: Tauri 2, with a Rust backend and a small web UI in a native webview
 - **Scope**: The app hosts full pi chats. It starts each session as `pi --mode rpc` and handles prompt input and streamed output.
 - **Platform**: macOS first
-- **Folders**: The sidebar shows starred folders plus folders opened with the Open button; non-starred folders have a Close button. Sessions are matched from `~/.pi/agent/sessions/--<path>--/` by `cwd`
+- **Folders**: The sidebar shows folders opened with the Open button; each has a drag handle to reorder and a Close button. Sessions are matched from `~/.pi/agent/sessions/--<path>--/` by `cwd`
 - **Recent list**: The 5 most recent sessions per folder, each titled by its first user prompt
 - **Click a recent session**: Resumes it with `pi --mode rpc --session <id>`
 - **Concurrency**: Several sessions can run at once, with one tab per session
@@ -23,7 +23,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - idle: otherwise
 - **Dock**: Badge only (`set_badge_label`), no bounce or animation; shows the count of unread finished sessions
 - **Notifications**: Use native notifications with a click callback, and only notify when the window or tab is not focused.
-- **Starred/opened folders**: Store in the app config JSON in the app data folder.
+- **Open folders**: Store in the app config JSON in the app data folder.
 
 ## Milestones
 

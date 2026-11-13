@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 const RECENT: usize = 5;
 const ARCHIVED: usize = 10;
 
-// Shared with the earlier Swift app so starred/opened/archived carry over.
+// Shared with the earlier Swift app so opened/archived folders carry over.
 pub fn app_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .data_dir()
@@ -69,8 +69,9 @@ fn normalize(p: &str) -> String {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Config {
-    #[serde(default)]
-    pub pinned: Vec<String>,
+    // Legacy starred folders; merged into `open` on load and never written back.
+    #[serde(default, skip_serializing)]
+    pinned: Vec<String>,
     #[serde(default)]
     pub open: Vec<String>,
     #[serde(default)]
@@ -86,10 +87,21 @@ fn config_path(dir: &Path) -> PathBuf {
 pub fn load_config(dir: &Path) -> Result<Config, String> {
     let path = config_path(dir);
     match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+        Ok(bytes) => {
+            let mut c: Config = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let open = std::mem::take(&mut c.open);
+            c.open = std::mem::take(&mut c.pinned);
+            c.open.extend(open);
+            Ok(c)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn dedup_open(c: &mut Config) {
+    let mut seen = HashSet::new();
+    c.open = c.open.iter().map(|p| normalize(p)).filter(|p| seen.insert(p.clone())).collect();
 }
 
 // Re-reads from disk each time so edits by other writers aren't clobbered.
@@ -99,19 +111,7 @@ fn update_config(app: &AppHandle, f: impl FnOnce(&mut Config)) -> Result<(), Str
     let dir = app_dir(app);
     let mut c = load_config(&dir)?;
     f(&mut c);
-    let mut seen = HashSet::new();
-    c.pinned = c
-        .pinned
-        .iter()
-        .map(|p| normalize(p))
-        .filter(|p| seen.insert(p.clone()))
-        .collect();
-    c.open = c
-        .open
-        .iter()
-        .map(|p| normalize(p))
-        .filter(|p| seen.insert(p.clone()))
-        .collect();
+    dedup_open(&mut c);
     let path = config_path(&dir);
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
@@ -298,7 +298,6 @@ pub struct SessionList {
 #[derive(Serialize)]
 pub struct Folder {
     path: String,
-    starred: bool,
     #[serde(flatten)]
     sessions: SessionList,
 }
@@ -362,19 +361,12 @@ fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
     let summaries = crate::summary::load_in(dir);
     let mut cache = cache.0.lock().unwrap();
     let mut seen = HashSet::new();
-    let pinned: HashSet<String> = cfg.pinned.iter().map(|p| normalize(p)).collect();
-    let mut paths: Vec<String> = cfg
-        .pinned
-        .iter()
-        .chain(&cfg.open)
-        .map(|p| normalize(p))
-        .collect();
+    let mut paths: Vec<String> = cfg.open.iter().map(|p| normalize(p)).collect();
     let mut dedup = HashSet::new();
     paths.retain(|p| dedup.insert(p.clone()));
     let folders = paths
         .into_iter()
         .map(|path| Folder {
-            starred: pinned.contains(&path),
             sessions: list(&path, &archived, &summaries, &mut cache, &mut seen),
             path,
         })
@@ -383,7 +375,7 @@ fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
     let chats = list(&chat_dir, &archived, &summaries, &mut cache, &mut seen);
     cache.retain(|k, _| seen.contains(k));
     // The watcher only reacts to these dirs.
-    let dirs = cfg.pinned.iter().chain(&cfg.open).map(String::as_str).chain([chat_dir.as_str()]);
+    let dirs = cfg.open.iter().map(String::as_str).chain([chat_dir.as_str()]);
     *WATCHED.lock().unwrap() = dirs.map(|p| dir_name(&session_dir_for(&normalize(p)))).collect();
     Ok(Snapshot {
         folders,
@@ -402,47 +394,38 @@ pub async fn list_folders(app: AppHandle) -> Result<Snapshot, String> {
 }
 
 #[tauri::command]
-pub fn open_folder(app: AppHandle, path: String) -> Result<(), String> {
-    let path = normalize(&expand_home(path.trim()).to_string_lossy()); // web access types the path
+pub fn open_folder(app: AppHandle, path: String) -> Result<String, String> {
+    let p = expand_home(path.trim()); // web access types the path
+    if !p.is_absolute() {
+        return Err(format!("Use an absolute or ~ path: {}", p.display()));
+    }
+    let path = normalize(&p.to_string_lossy());
     if !Path::new(&path).is_dir() {
         return Err(format!("Not a folder: {path}"));
     }
     update_config(&app, |c| {
-        if !c.pinned.contains(&path) && !c.open.contains(&path) {
-            c.open.push(path);
+        if !c.open.contains(&path) {
+            c.open.push(path.clone());
         }
-    })
+    })?;
+    Ok(path) // normalized, so the caller can open a session there
 }
 
 #[tauri::command]
 pub fn close_folder(app: AppHandle, path: String) -> Result<(), String> {
     let path = normalize(&path);
-    update_config(&app, |c| c.open.retain(|p| *p != path))
+    update_config(&app, |c| c.open.retain(|p| normalize(p) != path))
 }
 
+// Sets the folders' order; unknown paths are ignored, missing ones keep their place at the end.
 #[tauri::command]
-pub fn star_folder(app: AppHandle, path: String, starred: bool) -> Result<(), String> {
-    let path = normalize(&path);
+pub fn reorder_folders(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
     update_config(&app, |c| {
-        c.pinned.retain(|p| *p != path);
-        c.open.retain(|p| *p != path);
-        if starred {
-            c.pinned.push(path)
-        } else {
-            c.open.push(path)
-        }
-    })
-}
-
-// Sets the starred folders' order; unknown paths are ignored, missing ones keep their place at the end.
-#[tauri::command]
-pub fn reorder_starred(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
-    update_config(&app, |c| {
-        let old: Vec<String> = c.pinned.iter().map(|p| normalize(p)).collect();
+        let old: Vec<String> = c.open.iter().map(|p| normalize(p)).collect();
         let mut next: Vec<String> = paths.iter().map(|p| normalize(p)).filter(|p| old.contains(p)).collect();
         let rest: Vec<String> = old.into_iter().filter(|p| !next.contains(p)).collect();
         next.extend(rest);
-        c.pinned = next;
+        c.open = next;
     })
 }
 
@@ -499,6 +482,20 @@ pub fn watch(app: &AppHandle) -> notify::Result<Watcher> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrates_pinned_into_open() {
+        let dir = std::env::temp_dir().join("pi-desktop-config-test");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(config_path(&dir), r#"{"pinned":["/a"],"open":["/b","/a/"],"x":1}"#).unwrap();
+        let mut c = load_config(&dir).unwrap();
+        dedup_open(&mut c);
+        assert_eq!(c.open, ["/a", "/b"]);
+        let out: Value = serde_json::to_value(&c).unwrap();
+        assert!(out.get("pinned").is_none());
+        assert_eq!(out["x"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_title_and_skips_partial_line() {

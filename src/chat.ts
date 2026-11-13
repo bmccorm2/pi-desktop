@@ -3,7 +3,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
 import { ArrowUp, Check, Copy, createElement, Info, Square } from "lucide";
 import { marked } from "marked";
-import { el } from "./dom";
+import { el, plain } from "./dom";
 import { held, matches } from "./keys";
 import { pick } from "./picker";
 import { openSettings } from "./settings";
@@ -96,6 +96,8 @@ function fmtDuration(ms: number) {
   return h ? `${h}h ${m}m ${s % 60}s` : m ? `${m}m ${s % 60}s` : `${s}s`;
 }
 
+// Sent for image-only prompts; hidden again when rendering history.
+const IMAGE_ONLY = "(see attached image)";
 const dataUrl = (im: Image) => `data:${im.mimeType};base64,${im.data}`;
 // Brief "Copied" toast in the top-right corner of the active chat log.
 let copyToast: HTMLElement | undefined;
@@ -268,7 +270,7 @@ class ChatTab {
   inner = el("div", "log-inner");
   // Pending steer/follow-up messages, pinned below the log until pi delivers them.
   queued = el("div", "log-inner queued");
-  input = el("textarea", "prompt");
+  input = plain(el("textarea", "prompt"));
   attach = el("div", "attachments");
   summary = el("div", "summary");
   summaryText = el("span", "summary-text");
@@ -355,7 +357,7 @@ class ChatTab {
     this.footer.append(this.fTimer, this.fStats, this.fCwd, this.fModel);
     this.fModel.title = "Choose model";
     this.fModel.onclick = () => this.pickModel();
-    this.fCwd.textContent = this.fCwd.title = cwd.replace(/^\/Users\/[^/]+/, "~");
+    this.showCwd(null);
     this.summary.append(createElement(Info, { class: "icon" }), this.summaryText);
     this.pane.append(this.summary, this.log, composer, this.footer);
   }
@@ -366,11 +368,11 @@ class ChatTab {
     try {
       const stats = await this.rpc({ type: "get_session_stats" });
       const pct = stats.contextUsage?.percent;
-      this.fStats.textContent = [
-        `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}`,
-        `CTX ${pct == null ? "?" : Math.round(pct)}%`,
-        `$${(stats.cost ?? 0).toFixed(4)}`,
-      ].join("  ");
+      // Token counts are hidden on phones (CSS).
+      this.fStats.replaceChildren(
+        el("span", "stats-tokens", `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}  `),
+        `CTX ${pct == null ? "?" : Math.round(pct)}%  $${+(stats.cost ?? 0).toFixed(1)}`,
+      );
     } catch (e) {
       console.warn(e);
     }
@@ -378,15 +380,32 @@ class ChatTab {
 
   async refreshBranch() {
     const branch = await invoke<string | null>("git_branch", { cwd: this.cwd }).catch(console.warn);
+    this.showCwd(branch || null);
+  }
+
+  // Desktop shows the full path; phones (CSS) show only the last folder.
+  showCwd(branch: string | null) {
     const dir = this.cwd.replace(/^\/Users\/[^/]+/, "~");
-    this.fCwd.textContent = this.fCwd.title = branch ? `${dir} (${branch})` : dir;
+    const leaf = dir.split("/").filter(Boolean).pop() ?? dir;
+    const b = branch ? ` (${branch})` : "";
+    this.fCwd.title = dir + b;
+    this.fCwd.replaceChildren(el("span", "cwd-full", dir), el("span", "cwd-leaf", leaf), b);
   }
 
   // `st` is a get_state result.
   showModel(st: Msg) {
     this.model = st.model;
     this.thinkingLevel = st.thinkingLevel;
-    this.fModel.textContent = st.model ? `(${st.model.provider}) ${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}` : "no model";
+    if (!st.model) {
+      this.fModel.textContent = "no model";
+      return;
+    }
+    // Provider and thinking level are hidden on phones (CSS).
+    this.fModel.replaceChildren(
+      el("span", "model-extra", `(${st.model.provider}) `),
+      st.model.id,
+      el("span", "model-extra", st.model.reasoning ? ` think:${st.thinkingLevel}` : ""),
+    );
   }
 
   refreshModel() {
@@ -537,7 +556,8 @@ class ChatTab {
     try {
       await this.rpc({
         type: "prompt",
-        message,
+        // Some providers (pi-sub-anthropic) send pi's empty text block as-is and Anthropic rejects it.
+        message: message || IMAGE_ONLY,
         ...(saved.length ? { images: saved.map((im) => ({ type: "image", ...im })) } : {}),
         ...(behavior ? { streamingBehavior: behavior } : {}),
       });
@@ -945,7 +965,9 @@ class ChatTab {
       case "user": {
         const parts: Msg[] = Array.isArray(m.content) ? m.content : [];
         const raw = typeof m.content === "string" ? m.content : parts.filter((c) => c.type === "text").map((c) => c.text).join("\n");
-        const { skills, text } = splitSkills(raw);
+        const { skills, text: withNote } = splitSkills(raw);
+        const noted = withNote.replace(/\s*\[Image: original \d+x\d+, displayed at[^\]]*\]/g, "").trim();
+        const text = noted === IMAGE_ONLY && parts.some((c) => c.type === "image") ? "" : noted;
         for (const s of skills) this.inner.append(skillCard(s.name, s.body));
         if (!text && skills.length) break;
         const box = this.addMsg("user");
@@ -1055,7 +1077,7 @@ class ChatTab {
     if (req.method === "select") row.append(...(req.options ?? []).map((o: string) => btn(o, { value: o })));
     if (req.method === "confirm") row.append(btn("Yes", { confirmed: true }), btn("No", { confirmed: false }));
     if (req.method === "input" || req.method === "editor") {
-      const ta = el("textarea", "prompt");
+      const ta = plain(el("textarea", "prompt"));
       ta.rows = req.method === "editor" ? 8 : 1;
       ta.value = req.prefill ?? "";
       ta.placeholder = req.placeholder ?? "";
@@ -1172,7 +1194,8 @@ function activate(tab?: ChatTab, track = true) {
     tab.follow = true;
     tab.stick();
   }
-  tab?.input.focus();
+  // Touch devices: focusing would pop the on-screen keyboard on every tab switch.
+  if (!matchMedia("(pointer: coarse)").matches) tab?.input.focus();
 }
 
 // The active tab finished while the window was in the background: seen once the window is focused.
@@ -1293,7 +1316,11 @@ function showSwitcher() {
   switcher.replaceChildren(
     ...cycle.list.map((t, i) => {
       const row = el("div", i === cycle!.i ? "tab-switcher-row sel" : "tab-switcher-row");
-      row.append(el("span", "", t.label.textContent ?? ""), el("span", "picker-hint", t.cwd.replace(/^\/Users\/[^/]+/, "~")));
+      // Same state dot as the tab (running, needs input, unread).
+      const name = el("span", t.unread ? "tab-switcher-name unread" : "tab-switcher-name");
+      name.dataset.state = t.state;
+      name.append(el("span", "status"), el("span", "", t.label.textContent ?? ""));
+      row.append(name, el("span", "picker-hint", t.cwd.replace(/^\/Users\/[^/]+/, "~")));
       return row;
     }),
   );

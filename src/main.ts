@@ -1,8 +1,8 @@
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Star, X, createElement } from "lucide";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
 import { activeFile, activeTab, attachTabs, closeSession, openSession, sessionStates, syncTitles, unreadFiles } from "./chat";
 import { el } from "./dom";
 import "./settings";
-import "./toast";
+import { errorToast } from "./toast";
 import "./tooltip";
 import { TAURI, invoke, listen, pickFolder } from "./transport";
 
@@ -10,7 +10,7 @@ if (TAURI) import("./badge"); // the Dock badge; a browser has none
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number; named: boolean }
 interface SessionList { recent: Session[]; archived: Session[] }
-interface Folder extends SessionList { path: string; starred: boolean }
+interface Folder extends SessionList { path: string }
 interface Snapshot { folders: Folder[]; chats: SessionList; chat_dir: string }
 
 const foldersEl = document.querySelector<HTMLElement>("#folders")!;
@@ -25,7 +25,7 @@ function button(label: string | Node, title: string, onClick: () => Promise<unkn
   b.title = title;
   b.onclick = async (ev) => {
     ev.stopPropagation();
-    await onClick().catch(showError);
+    await onClick().catch(errorToast);
   };
   return b;
 }
@@ -100,27 +100,18 @@ function folderBox(f: Folder) {
     el("span", "folder-name", f.path.split("/").pop() || f.path),
     button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
   );
-  // VS Code opens on the host, so only offer it in the app, not over web access.
-  if (TAURI) head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VS Code", () =>
-    invoke("open_in_vscode", { path: f.path })));
-  head.append(
-    button(createElement(Star, { class: f.starred ? "icon star on" : "icon star" }), f.starred ? "Unstar" : "Star", () =>
-      invoke("star_folder", { path: f.path, starred: !f.starred })),
-  );
-  // Starred and open folders get the same slots (drag handle left, Close right) so icons line up.
-  const drag = dragHandle(box);
-  const close = button(createElement(X, { class: "icon" }), "Close", () => invoke("close_folder", { path: f.path }));
-  (f.starred ? close : drag).classList.add("slot-hidden");
-  head.prepend(drag);
-  head.append(close);
+  // VSCodium opens on the host, so only offer it in the app, not over web access.
+  if (TAURI) head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VSCodium", () =>
+    invoke("open_in_codium", { path: f.path })));
+  head.prepend(dragHandle(box));
+  head.append(button(createElement(X, { class: "icon" }), "Close", () => invoke("close_folder", { path: f.path })));
   box.dataset.path = f.path;
-  box.classList.toggle("starred", f.starred);
   setCollapsed(collapsed.has(f.path));
   box.append(head, ...sessionRows(f.path, f, "No sessions"));
   return box;
 }
 
-// Drag a starred folder by its handle to reorder; the new order is saved on drop.
+// Drag a folder by its handle to reorder; the new order is saved on drop.
 let dragging = false;
 function dragHandle(box: HTMLElement) {
   const h = el("span", "icon-btn drag-handle");
@@ -135,7 +126,7 @@ function dragHandle(box: HTMLElement) {
     box.classList.add("dragging");
     document.body.classList.add("reordering");
     const move = (ev: PointerEvent) => {
-      const others = [...foldersEl.querySelectorAll<HTMLElement>(".folder.starred")].filter((b) => b !== box);
+      const others = [...foldersEl.querySelectorAll<HTMLElement>(".folder")].filter((b) => b !== box);
       const next = others.find((b) => { const r = b.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
       const last = others[others.length - 1];
       if (next) { if (box.nextElementSibling !== next) next.before(box); }
@@ -148,9 +139,9 @@ function dragHandle(box: HTMLElement) {
       box.classList.remove("dragging");
       document.body.classList.remove("reordering");
       dragging = false;
-      const paths = [...foldersEl.querySelectorAll<HTMLElement>(".folder.starred")].map((b) => b.dataset.path!);
+      const paths = [...foldersEl.querySelectorAll<HTMLElement>(".folder")].map((b) => b.dataset.path!);
       // Success refreshes via `sessions-changed`; on failure, restore the saved order.
-      await invoke("reorder_starred", { paths }).catch((e) => (console.error(e), refresh()));
+      await invoke("reorder_folders", { paths }).catch((e) => (console.error(e), refresh()));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
@@ -243,10 +234,13 @@ async function refresh() {
   }
 }
 
+document.querySelector(".sidebar-brand")!.prepend(createElement(Terminal, { class: "icon" }));
 openBtn.append(createElement(Plus, { class: "icon" }));
 openBtn.addEventListener("click", async () => {
   const path = await pickFolder().catch(showError);
-  if (path) await invoke("open_folder", { path }).catch(showError);
+  if (!path) return;
+  // Open the folder, then a new session in it.
+  await invoke<string>("open_folder", { path }).then((p) => openSession(p)).catch(showError);
 });
 
 newChatBtn.append(createElement(SquarePen, { class: "icon" }));

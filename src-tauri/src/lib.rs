@@ -86,16 +86,16 @@ fn git_branch(cwd: String) -> Option<String> {
     head.trim().strip_prefix("ref: refs/heads/").map(Into::into)
 }
 
-// Open `path` in VS Code. GUI apps don't inherit the shell PATH, so on macOS go through `open -a`.
+// Open `path` in VSCodium. GUI apps don't inherit the shell PATH, so on macOS go through `open -a`.
 #[tauri::command]
-fn open_in_vscode(path: String) -> Result<(), String> {
+fn open_in_codium(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
     #[cfg(target_os = "macos")]
-    cmd.args(["-a", "Visual Studio Code"]);
+    cmd.args(["-a", "VSCodium"]);
     #[cfg(not(target_os = "macos"))]
-    let mut cmd = std::process::Command::new("code");
-    cmd.arg(&path).spawn().map(drop).map_err(|e| format!("open VS Code: {e}"))
+    let mut cmd = std::process::Command::new("codium");
+    cmd.arg(&path).spawn().map(drop).map_err(|e| format!("open VSCodium: {e}"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -135,8 +135,7 @@ pub fn run() {
             sessions::list_folders,
             sessions::open_folder,
             sessions::close_folder,
-            sessions::star_folder,
-            sessions::reorder_starred,
+            sessions::reorder_folders,
             sessions::archive_session,
             rpc::rpc_spawn,
             rpc::rpc_send,
@@ -148,7 +147,7 @@ pub fn run() {
             summary::summary_get,
             summary::summary_refresh,
             git_branch,
-            open_in_vscode,
+            open_in_codium,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
