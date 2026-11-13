@@ -1,4 +1,5 @@
 @import "@fontsource-variable/open-sans/wght.css";
+@import "@xterm/xterm/css/xterm.css";
 
 :root {
   color-scheme: dark;
@@ -85,6 +86,111 @@ body.sidebar-right .sidebar-resizer {
 body.resizing {
   cursor: col-resize;
   user-select: none;
+}
+
+body.resizing-v {
+  cursor: row-resize;
+  user-select: none;
+}
+
+/* Below the tab bar: the activity bar (opposite the sidebar), then the thread and terminal panel. */
+.main-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row-reverse;
+}
+
+body.sidebar-right .main-body {
+  flex-direction: row;
+}
+
+.main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#activity-bar {
+  width: 36px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 6px;
+  background: var(--bg-sidebar);
+  border-left: 1px solid var(--border);
+}
+
+body.sidebar-right #activity-bar {
+  border-left: none;
+  border-right: 1px solid var(--border);
+}
+
+#activity-bar .icon-btn {
+  padding: 6px;
+}
+
+#activity-bar .icon-btn .icon {
+  width: 18px;
+  height: 18px;
+}
+
+#activity-bar .icon-btn.on {
+  color: var(--accent);
+}
+
+/* Integrated terminal: bottom panel below the thread (src/terminal.ts). */
+.terminal-panel {
+  position: relative;
+  height: 240px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+
+.terminal-resizer {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  z-index: 5;
+  cursor: row-resize;
+}
+
+.terminal-resizer:hover,
+body.resizing-v .terminal-resizer {
+  background: var(--accent);
+}
+
+.terminal-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0 6px 0 12px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.terminal-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: 0 0 4px 12px;
 }
 
 /* App title; same height as the tab bar so their borders line up. */

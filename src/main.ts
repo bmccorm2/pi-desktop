@@ -7,6 +7,7 @@ import "./tooltip";
 import { TAURI, invoke, listen, pickFolder } from "./transport";
 
 if (TAURI) import("./badge"); // the Dock badge; a browser has none
+if (TAURI) import("./terminal"); // a shell on the host; not over web access
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number; named: boolean }
 interface SessionList { recent: Session[]; archived: Session[] }

@@ -12,6 +12,7 @@ export const ACTIONS = {
   model: ["Choose model", "Cmd+KeyL"],
   nextTab: ["Next tab (recent order)", "Ctrl+Tab"],
   prevTab: ["Previous tab (recent order)", "Ctrl+Shift+Tab"],
+  terminal: ["Toggle terminal", "Ctrl+Backquote"],
   "new-thread": ["New thread", "Cmd+KeyN"],
   "close-tab": ["Close tab", "Cmd+KeyW"],
   "archive-thread": ["Archive thread and close tab", "Cmd+KeyX"],
@@ -41,7 +42,7 @@ export function held(ev: KeyboardEvent, a: Action) {
 }
 
 const SYM: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Cmd: "⌘" };
-const KEY: Record<string, string> = { Enter: "↩", Escape: "Esc", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Backspace: "⌫" };
+const KEY: Record<string, string> = { Enter: "↩", Escape: "Esc", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Backspace: "⌫", Backquote: "`" };
 export function label(c: string) {
   if (!c) return "—";
   const parts = c.split("+");

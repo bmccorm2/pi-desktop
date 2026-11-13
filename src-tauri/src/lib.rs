@@ -1,4 +1,5 @@
 mod notify;
+mod pty;
 mod rpc;
 mod sessions;
 mod summary;
@@ -105,6 +106,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(sessions::Cache::default())
+        .manage(pty::Ptys::default())
         .setup(|app| {
             let (m, items) = menu(app.handle())?;
             app.set_menu(m)?;
@@ -148,12 +150,17 @@ pub fn run() {
             summary::summary_refresh,
             git_branch,
             open_in_codium,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, ev| {
             if let tauri::RunEvent::Exit = ev {
                 app.state::<rpc::Rpc>().shutdown();
+                app.state::<pty::Ptys>().shutdown();
             }
         });
 }
