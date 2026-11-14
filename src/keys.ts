@@ -13,6 +13,7 @@ export const ACTIONS = {
   nextTab: ["Next tab (recent order)", "Ctrl+Tab"],
   prevTab: ["Previous tab (recent order)", "Ctrl+Shift+Tab"],
   terminal: ["Toggle terminal", "Ctrl+Backquote"],
+  sourceControl: ["Toggle source control", "Ctrl+Shift+KeyG"],
   "new-thread": ["New thread", "Cmd+KeyN"],
   "close-tab": ["Close tab", "Cmd+KeyW"],
   "archive-thread": ["Archive thread and close tab", "Cmd+KeyX"],

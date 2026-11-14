@@ -1,5 +1,5 @@
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
-import { activeFile, activeTab, attachTabs, closeSession, openSession, sessionStates, syncTitles, unreadFiles } from "./chat";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
+import { activeFile, activeTab, attachTabs, chatActive, closeSession, openSession, sessionStates, showLastChat, syncTitles, unreadFiles } from "./chat";
 import { el } from "./dom";
 import "./settings";
 import { errorToast } from "./toast";
@@ -7,7 +7,18 @@ import "./tooltip";
 import { TAURI, invoke, listen, pickFolder } from "./transport";
 
 if (TAURI) import("./badge"); // the Dock badge; a browser has none
-if (TAURI) import("./terminal"); // a shell on the host; not over web access
+// Host-only tools, not over web access; loaded in order so their activity-bar icons stack chat, terminal, Source Control, markdown.
+if (TAURI) {
+  // Chat icon: back to the last thread from a Source Control / preview tab.
+  const b = el("button", "icon-btn");
+  b.type = "button";
+  b.title = "Chat";
+  b.append(createElement(MessageSquare, { class: "icon" }));
+  b.onclick = () => showLastChat() || errorToast("No thread open.");
+  document.querySelector("#activity-bar")!.append(b);
+  document.addEventListener("tab-state", () => b.classList.toggle("on", chatActive()));
+}
+if (TAURI) import("./terminal").then(() => import("./git")).then(() => import("./markdown"));
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number; named: boolean }
 interface SessionList { recent: Session[]; archived: Session[] }
@@ -101,9 +112,6 @@ function folderBox(f: Folder) {
     el("span", "folder-name", f.path.split("/").pop() || f.path),
     button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
   );
-  // VSCodium opens on the host, so only offer it in the app, not over web access.
-  if (TAURI) head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VSCodium", () =>
-    invoke("open_in_codium", { path: f.path })));
   head.prepend(dragHandle(box));
   head.append(button(createElement(X, { class: "icon" }), "Close", () => invoke("close_folder", { path: f.path })));
   box.dataset.path = f.path;

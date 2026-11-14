@@ -1,3 +1,4 @@
+mod git;
 mod notify;
 mod pty;
 mod rpc;
@@ -99,6 +100,20 @@ fn open_in_codium(path: String) -> Result<(), String> {
     cmd.arg(&path).spawn().map(drop).map_err(|e| format!("open VSCodium: {e}"))
 }
 
+// A text file for the markdown preview (src/markdown.ts); `~/` expands to home. Desktop only.
+#[tauri::command(async)]
+fn read_text_file(path: String) -> Result<String, String> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => std::path::Path::new(&std::env::var("HOME").map_err(|e| e.to_string())?).join(rest),
+        None => path.into(),
+    };
+    let len = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if len > 5 << 20 {
+        return Err(format!("{} is too large to preview ({len} bytes)", path.display()));
+    }
+    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -107,6 +122,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(sessions::Cache::default())
         .manage(pty::Ptys::default())
+        .manage(git::Watchers::default())
         .setup(|app| {
             let (m, items) = menu(app.handle())?;
             app.set_menu(m)?;
@@ -150,10 +166,24 @@ pub fn run() {
             summary::summary_refresh,
             git_branch,
             open_in_codium,
+            read_text_file,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
             pty::pty_kill,
+            git::git_status,
+            git::git_init,
+            git::git_stage,
+            git::git_unstage,
+            git::git_discard,
+            git::git_commit,
+            git::git_log,
+            git::git_branches,
+            git::git_checkout,
+            git::git_fetch,
+            git::git_pull,
+            git::git_push,
+            git::git_watch,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

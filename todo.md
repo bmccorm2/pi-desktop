@@ -86,7 +86,30 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Desktop only (not over web access). Rebindable as "Toggle terminal" in Settings
   - Activity bar: a 36px icon strip below the tab bar on the side opposite the sidebar (`#activity-bar` in `.main-body`); the terminal icon toggles the panel and is Tangerine while it's open. m13's Source Control icon goes here too. Hidden when empty (web access)
   - [ ] Verify in `bun run tauri dev`: typing, colors, resize, `exit`, Cmd+C/Cmd+V
-- [ ] **13.** Source control panel like VS Code's, docked on the side opposite the sidebar
+- [ ] **13.** Source control panel like VS Code's: a Git-branch icon below the terminal icon in the activity bar opens a Source Control tab (in the tab bar, replacing the chat view like any tab) for the active tab's repo
+  - Backend `src-tauri/src/git.rs`: shell out to `git -C <cwd>` with the login PATH (uses the user's config, hooks, and credential helpers; no libgit2). Desktop only, like the terminal
+    - `git_status {cwd} -> {root, branch, upstream, ahead, behind, staged[], unstaged[], untracked[], conflicts[]}` from `git status --porcelain=v2 --branch -z`; not a repo → `null`
+    - `git_stage {cwd, paths}`, `git_unstage {cwd, paths}`, `git_discard {cwd, paths}` (tracked: `git restore`; untracked: delete), `git_commit {cwd, message, amend?, all?}`
+    - `git_log {cwd, limit} -> [{hash, parents, subject, author, date, refs}]` (`git log --all --topo-order --format=...`, default 200)
+    - `git_fetch`, `git_pull`, `git_push` (sets upstream when missing), `git_checkout {cwd, branch}`, `git_branches {cwd}`, `git_init`; errors return git's stderr
+    - `git_watch {root}`: watch the work tree and `.git` with `notify` (debounced 300ms; `.git/objects`, `.git/logs`, `*.lock` ignored) and emit `git-changed {root}`. Every call runs `git --no-optional-locks` so `status` doesn't rewrite the index (would loop the watcher)
+  - Frontend `src/git.ts` + styles. One Source Control tab per repo root: the icon focuses the existing tab for the active tab's repo or opens a new one (titled `Source Control: <repo name>`); when a Source Control tab is active, the icon closes it. The tab is bound to its repo and doesn't change when switching tabs. No repo → "The folder isn't a Git repository" + Initialize Repository button (`git init`)
+  - Header `SOURCE CONTROL` with ⋯ menu (Pull, Push, Fetch, Checkout to…, Amend last commit)
+  - **Changes** section (collapsible): toolbar ✓ Commit, ↻ Refresh, ⋯
+    - Message box `Message (⌘Enter to commit on "<branch>")`, grows to 10 lines; ⌘Enter commits
+    - Commit button with ▾ (Commit, Commit (Amend), Commit & Push). Nothing staged → commit all tracked changes (VS Code's smart commit); empty message → focus the box with a red outline
+    - Groups `Merge Changes`, `Staged Changes`, `Changes` with counts; rows show a file icon, name, dimmed dir, and a status letter colored like VS Code (M amber, A/U green, D red, R blue, C conflict). Hover actions: Open file (VS Code), Discard (confirm), Stage `+` / Unstage `−`; group headers have Stage all / Unstage all / Discard all
+    - Later (not in this pass): click a row → diff opens in its own tab (titled `<file> (Working Tree)` / `(Index)`), backed by a `git_diff` command
+  - **Graph** section (collapsible, split with a draggable divider): toolbar with branch picker (`Auto` = current branch + upstream), Go to current, Fetch, Pull, Push, Refresh, ⋯
+    - One row per commit: lane graph (SVG circles + lines, a color per lane), subject, ref badges (local branch Iris with branch icon, `HEAD` ring on the current one, remote as a cloud badge); hover shows hash, author, date, full message; click copies the hash
+  - Activity-bar icon shows a count badge of changed files (like VS Code); tooltip `Source Control (<shortcut>)`; rebindable "Toggle source control" (default Ctrl+Shift+G) in Settings
+  - Status: branch name + ↑ahead ↓behind sync button at the bottom of the panel (click = pull then push)
+  - Done: `src-tauri/src/git.rs` (tests: porcelain v2 parsing, a temp-repo round trip), `src/git.ts`. Tabs: `Tab` base class in `chat.ts` (`addView`, `nextViewId` = negative ids, `allTabs`, `currentTab`, `showTab`); ChatTab extends it. Discard confirms with the dialog plugin's `confirm` (`dialog:allow-message`). Rendering checked in Chrome with a mocked Tauri bridge (changes groups, commit menu, branchy graph lanes, ref badges, status bar)
+  - [ ] Verify in `bun run tauri dev` on this repo: stage/unstage/discard, commit, amend, graph with a remote branch, push/pull, non-repo folder, switching tabs between repos
+- [ ] **14.** Markdown preview tabs (desktop only): see todo.md and other `.md` docs rendered in the app
+  - Done: `src/markdown.ts` (`MdTab`, titled with the file name; re-reads the file every 1s while shown, so agent edits appear live; relative `.md` links open their own preview). Backend `read_text_file {path}` in `lib.rs` (`~/` expanded, 5 MB cap; not exposed over web access). `renderMd()` in `chat.ts` is shared with chat replies
+  - Open it from the activity-bar file icon (the active tab's `<cwd>/todo.md`; closes when a preview is active) or the eye button on any read/write/edit tool card whose path ends in `.md`
+  - [ ] Verify in `bun run tauri dev`
 
 ## Open questions (resolve during the build)
 
