@@ -1,4 +1,4 @@
-// Integrated terminal (desktop only): a bottom panel running a login shell in the active tab's folder.
+// Integrated terminal (desktop only): a bottom panel with one login shell per folder, showing the active tab's.
 // Ctrl+` (or Ctrl+~) toggles it. Backend: src-tauri/src/pty.rs.
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
@@ -38,46 +38,70 @@ bar.hidden = false;
 
 const css = getComputedStyle(document.documentElement);
 const v = (name: string) => css.getPropertyValue(name).trim();
-const term = new Terminal({
-  fontFamily: "ui-monospace, Menlo, monospace",
-  fontSize: 12,
-  cursorBlink: true,
-  macOptionIsMeta: true,
-  scrollback: 5000,
-  theme: { background: v("--bg"), foreground: v("--text"), cursor: v("--accent"), selectionBackground: "#3a4a63" },
-});
-const fit = new FitAddon();
-term.loadAddon(fit);
-let opened = false;
-let id: number | undefined;
-let starting: Promise<void> | undefined;
+
+// One shell per folder; the panel shows the active tab's ("" = home when no tab is open).
+interface Shell { cwd: string; term: Terminal; fit: FitAddon; div: HTMLElement; id?: number; starting?: Promise<void> }
+const shells = new Map<string, Shell>();
+let cur: Shell | undefined;
 
 // Let app shortcuts (toggle, tab cycling) and every ⌘ combo through to the page instead of the shell.
 const isToggle = (ev: KeyboardEvent) =>
   matches(ev, "terminal") || (keys.terminal === "Ctrl+Backquote" && combo(ev) === "Ctrl+Shift+Backquote");
-term.attachCustomKeyEventHandler((ev) => !(ev.metaKey || isToggle(ev) || matches(ev, "nextTab") || matches(ev, "prevTab")));
-term.onData((data) => id !== undefined && invoke("pty_write", { id, data }).catch(console.warn));
-term.onResize(({ cols, rows }) => id !== undefined && invoke("pty_resize", { id, cols, rows }).catch(console.warn));
 
-listen<{ id: number; data: string }>("pty-output", ({ payload }) => payload.id === id && term.write(payload.data));
-listen<{ id: number }>("pty-exit", ({ payload }) => {
-  if (payload.id !== id) return;
-  id = undefined;
-  term.reset();
-  show(false);
-});
-
-function start() {
-  const cwd = activeTab()?.cwd;
-  title.textContent = cwd ? cwd.replace(/^\/Users\/[^/]+/, "~") : "Terminal";
-  title.title = cwd ?? "";
-  starting = invoke<number>("pty_spawn", { cwd, cols: term.cols, rows: term.rows })
-    .then((n) => void (id = n))
-    .catch((e) => term.write(`\r\n\x1b[31m${e}\x1b[0m\r\n`))
-    .finally(() => (starting = undefined));
+function shellFor(cwd: string): Shell {
+  let sh = shells.get(cwd);
+  if (sh) return sh;
+  const term = new Terminal({
+    fontFamily: "ui-monospace, Menlo, monospace",
+    fontSize: 12,
+    cursorBlink: true,
+    macOptionIsMeta: true,
+    scrollback: 5000,
+    theme: { background: v("--bg"), foreground: v("--text"), cursor: v("--accent"), selectionBackground: "#3a4a63" },
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  const div = el("div", "terminal-shell");
+  host.append(div);
+  term.open(div);
+  const s: Shell = { cwd, term, fit, div };
+  term.attachCustomKeyEventHandler((ev) => !(ev.metaKey || isToggle(ev) || matches(ev, "nextTab") || matches(ev, "prevTab")));
+  term.onData((data) => s.id !== undefined && invoke("pty_write", { id: s.id, data }).catch(console.warn));
+  term.onResize(({ cols, rows }) => s.id !== undefined && invoke("pty_resize", { id: s.id, cols, rows }).catch(console.warn));
+  shells.set(cwd, s);
+  return s;
 }
 
-function show(on: boolean) {
+// The folder's own shell, else the deepest open shell whose folder contains it (so previewing docs/x.md or a
+// subfolder repo reuses the project's shell instead of spawning one per subfolder).
+const near = (cwd: string) =>
+  shells.get(cwd) ??
+  [...shells.values()]
+    .filter((s) => s.cwd && cwd.startsWith(s.cwd + "/"))
+    .sort((a, b) => b.cwd.length - a.cwd.length)[0];
+
+const byId = (id: number) => [...shells.values()].find((s) => s.id === id);
+listen<{ id: number; data: string }>("pty-output", ({ payload }) => byId(payload.id)?.term.write(payload.data));
+listen<{ id: number }>("pty-exit", ({ payload }) => {
+  const s = byId(payload.id);
+  if (!s) return;
+  s.term.dispose();
+  s.div.remove();
+  shells.delete(s.cwd);
+  if (s === cur) {
+    cur = undefined;
+    show(false);
+  }
+});
+
+function start(s: Shell) {
+  s.starting = invoke<number>("pty_spawn", { cwd: s.cwd || undefined, cols: s.term.cols, rows: s.term.rows })
+    .then((n) => void (s.id = n))
+    .catch((e) => s.term.write(`\r\n\x1b[31m${e}\x1b[0m\r\n`))
+    .finally(() => (s.starting = undefined));
+}
+
+function show(on: boolean, focus = true) {
   panel.hidden = !on;
   barBtn.classList.toggle("on", on);
   if (!on) {
@@ -85,21 +109,29 @@ function show(on: boolean) {
     document.querySelector<HTMLElement>("#tab-content .pane:not([hidden]) textarea")?.focus();
     return;
   }
-  if (!opened) {
-    term.open(host);
-    opened = true;
-  }
-  fit.fit();
-  if (id === undefined && !starting) start();
-  term.focus();
+  const want = activeTab()?.cwd ?? "";
+  cur = near(want) ?? shellFor(want);
+  const cwd = cur.cwd;
+  for (const s of shells.values()) s.div.hidden = s !== cur;
+  title.textContent = cwd ? cwd.replace(/^\/Users\/[^/]+/, "~") : "Terminal";
+  title.title = cwd;
+  cur.fit.fit();
+  if (cur.id === undefined && !cur.starting) start(cur);
+  if (focus) cur.term.focus();
 }
 
+// Follow the active tab's folder while the panel is open.
+document.addEventListener("tab-state", () => {
+  const cwd = activeTab()?.cwd ?? "";
+  if (!panel.hidden && cwd !== cur?.cwd && near(cwd) !== cur) show(true, false);
+});
+
 function kill() {
-  if (id !== undefined) invoke("pty_kill", { id }).catch(console.warn);
+  if (cur?.id !== undefined) invoke("pty_kill", { id: cur.id }).catch(console.warn);
   else show(false);
 }
 
-new ResizeObserver(() => !panel.hidden && fit.fit()).observe(host);
+new ResizeObserver(() => !panel.hidden && cur?.fit.fit()).observe(host);
 
 // Drag the top edge to resize; height persists. Double-click resets.
 const setHeight = (h: number) => (panel.style.height = `${Math.min(Math.max(h, 80), main.clientHeight - 120)}px`);

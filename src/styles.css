@@ -2156,3 +2156,7 @@ body.resizing-v .scm-split {
   margin-left: auto;
   padding: 0 2px;
 }
+
+.terminal-shell {
+  height: 100%;
+}
