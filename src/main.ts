@@ -20,6 +20,9 @@ if (TAURI) {
 }
 if (TAURI) import("./terminal").then(() => import("./git")).then(() => import("./markdown"));
 
+declare const __BUILD__: string; // set by vite.config.ts
+document.querySelector("#build-stamp")!.textContent = __BUILD__;
+
 interface Session { id: string; file: string; cwd: string; title: string; modified: number; named: boolean }
 interface SessionList { recent: Session[]; archived: Session[] }
 interface Folder extends SessionList { path: string }
