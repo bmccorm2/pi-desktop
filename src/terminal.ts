@@ -24,13 +24,21 @@ const btn = (icon: typeof X, tip: string, fn: () => void) => {
   return b;
 };
 head.append(title, btn(Trash2, "Kill terminal", kill), btn(X, "Hide panel", () => show(false)));
+// Shown when following a tab switch into a folder with no shell yet; shells only spawn on an explicit open.
+const idle = el("button", "terminal-idle link-btn");
+idle.type = "button";
+idle.onclick = () => show(true);
+host.append(idle);
 panel.append(resizer, head, host);
 main.append(panel);
 
 // Activity bar button (the strip opposite the sidebar); highlighted while the panel is open.
 const bar = document.querySelector<HTMLElement>("#activity-bar")!;
-const barBtn = btn(SquareTerminal, "", () => show(!!panel.hidden));
-const tip = () => (barBtn.title = `Terminal (${label(keys.terminal)})`);
+const barBtn = btn(SquareTerminal, "", toggle);
+const tip = () => {
+  barBtn.title = `Terminal (${label(keys.terminal)})`;
+  idle.textContent = `Start a terminal here (${label(keys.terminal)})`;
+};
 tip();
 document.addEventListener("keys-changed", tip);
 bar.append(barBtn);
@@ -129,11 +137,14 @@ function show(on: boolean, focus = true) {
     return;
   }
   const want = activeTab()?.cwd ?? "";
-  cur = near(want) ?? shellFor(want);
-  const cwd = cur.cwd;
+  // Following a tab (focus=false) only reuses an existing shell, so clicking through tabs doesn't spawn one per folder.
+  cur = near(want) ?? (focus ? shellFor(want) : undefined);
+  const cwd = cur?.cwd ?? want;
   for (const s of shells.values()) s.div.hidden = s !== cur;
+  idle.hidden = !!cur;
   title.textContent = cwd ? cwd.replace(/^\/Users\/[^/]+/, "~") : "Terminal";
   title.title = cwd;
+  if (!cur) return;
   cur.fit.fit();
   if (cur.id === undefined && !cur.starting) start(cur);
   if (focus) cur.term.focus();
@@ -142,8 +153,13 @@ function show(on: boolean, focus = true) {
 // Follow the active tab's folder while the panel is open.
 document.addEventListener("tab-state", () => {
   const cwd = activeTab()?.cwd ?? "";
-  if (!panel.hidden && cwd !== cur?.cwd && near(cwd) !== cur) show(true, false);
+  if (!panel.hidden && (!cur || (cwd !== cur.cwd && near(cwd) !== cur))) show(true, false);
 });
+
+// Open (or start the placeholder's shell) / hide.
+function toggle() {
+  show(!!panel.hidden || !cur);
+}
 
 function kill() {
   if (cur?.id !== undefined) invoke("pty_kill", { id: cur.id }).catch(console.warn);
@@ -179,7 +195,7 @@ document.addEventListener(
     if (!isToggle(ev) || document.querySelector("dialog[open]")) return;
     ev.preventDefault();
     ev.stopPropagation();
-    show(!!panel.hidden);
+    toggle();
   },
   true,
 );

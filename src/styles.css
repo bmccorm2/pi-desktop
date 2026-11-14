@@ -2160,3 +2160,8 @@ body.resizing-v .scm-split {
 .terminal-shell {
   height: 100%;
 }
+
+.terminal-idle {
+  margin-top: 8px;
+  color: var(--text-dim);
+}

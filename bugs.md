@@ -26,7 +26,7 @@ Scope: `src/terminal.ts`, `src/styles.css`, `todo.md` (`git diff HEAD`). No untr
 
 ## Medium
 
-3. **`src/terminal.ts:51-73,115-117`: shells are never cleaned up except on `exit`/trash.** Each one is a login shell process plus an xterm instance with 5000 lines of scrollback. With the panel open, just clicking through tabs spawns a shell for every folder, including home when the last tab closes (`""`). Closing a folder's last tab leaves its shell running, hidden and unreachable until you reopen a tab there. With a few dozen folders over a day, that adds up to dozens of idle shells and DOM terminals. Fix (smallest): when the panel follows a tab switch (`focus === false`), don't spawn a new shell. Show only the existing one, or a "press Ctrl+` to start" placeholder, and spawn on an explicit toggle. Alternatively, kill shells whose folder has no open tabs from the `tab-state` handler.
+3. [x] **`src/terminal.ts:51-73,115-117`: shells are never cleaned up except on `exit`/trash.** Each one is a login shell process plus an xterm instance with 5000 lines of scrollback. With the panel open, just clicking through tabs spawns a shell for every folder, including home when the last tab closes (`""`). Closing a folder's last tab leaves its shell running, hidden and unreachable until you reopen a tab there. With a few dozen folders over a day, that adds up to dozens of idle shells and DOM terminals. Fix (smallest): when the panel follows a tab switch (`focus === false`), don't spawn a new shell. Show only the existing one, or a "press Ctrl+` to start" placeholder, and spawn on an explicit toggle. Alternatively, kill shells whose folder has no open tabs from the `tab-state` handler.
 
 ## Verdict
 
