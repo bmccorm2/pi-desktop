@@ -13,7 +13,7 @@ Scope: `src/terminal.ts`, `src/styles.css`, `todo.md` (`git diff HEAD`). No untr
    // in show(): cur = near(cwd) ?? shellFor(cwd); and compare against cur.cwd the same way in the tab-state handler
    ```
 
-2. **`src/terminal.ts:75-87,89-93`: output or exit that arrives before `pty_spawn` resolves is dropped.** `pty.rs` starts the reader thread and can emit `pty-output`/`pty-exit` before the invoke reply lands, but `byId` only matches once `.then` sets `s.id`. The likely result is a missing first prompt. If the shell exits immediately (for example, an rc file that runs `exit`), the shell gets stuck: `s.id` is set to a dead pty, writes fail with "terminal closed", the trash button's `pty_kill` does nothing, and no `pty-exit` ever arrives, so it never respawns. This race existed before the diff, and the diff keeps it. Fix: buffer unmatched events by id and replay them in `.then`, as `chat.ts` does with `early`:
+2. [x] **`src/terminal.ts:75-87,89-93`: output or exit that arrives before `pty_spawn` resolves is dropped.** `pty.rs` starts the reader thread and can emit `pty-output`/`pty-exit` before the invoke reply lands, but `byId` only matches once `.then` sets `s.id`. The likely result is a missing first prompt. If the shell exits immediately (for example, an rc file that runs `exit`), the shell gets stuck: `s.id` is set to a dead pty, writes fail with "terminal closed", the trash button's `pty_kill` does nothing, and no `pty-exit` ever arrives, so it never respawns. This race existed before the diff, and the diff keeps it. Fix: buffer unmatched events by id and replay them in `.then`, as `chat.ts` does with `early`:
    ```ts
    const early = new Map<number, ((s: Shell) => void)[]>();
    const route = (id: number, f: (s: Shell) => void) => {

@@ -81,10 +81,20 @@ const near = (cwd: string) =>
     .sort((a, b) => b.cwd.length - a.cwd.length)[0];
 
 const byId = (id: number) => [...shells.values()].find((s) => s.id === id);
-listen<{ id: number; data: string }>("pty-output", ({ payload }) => byId(payload.id)?.term.write(payload.data));
-listen<{ id: number }>("pty-exit", ({ payload }) => {
-  const s = byId(payload.id);
-  if (!s) return;
+// pty.rs can emit output/exit before pty_spawn's reply sets s.id; buffer those while a spawn is pending
+// and replay them once the id is known (else the first prompt is lost, or an instant exit leaves a dead shell).
+const early = new Map<number, ((s: Shell) => void)[]>();
+let spawning = 0;
+const route = (id: number, f: (s: Shell) => void) => {
+  const s = byId(id);
+  if (s) f(s);
+  else if (spawning) (early.get(id) ?? early.set(id, []).get(id)!).push(f);
+};
+listen<{ id: number; data: string }>("pty-output", ({ payload }) => route(payload.id, (s) => s.term.write(payload.data)));
+listen<{ id: number }>("pty-exit", ({ payload }) => route(payload.id, exited));
+
+function exited(s: Shell) {
+  if (shells.get(s.cwd) !== s) return;
   s.term.dispose();
   s.div.remove();
   shells.delete(s.cwd);
@@ -92,13 +102,22 @@ listen<{ id: number }>("pty-exit", ({ payload }) => {
     cur = undefined;
     show(false);
   }
-});
+}
 
 function start(s: Shell) {
+  spawning++;
   s.starting = invoke<number>("pty_spawn", { cwd: s.cwd || undefined, cols: s.term.cols, rows: s.term.rows })
-    .then((n) => void (s.id = n))
+    .then((n) => {
+      s.id = n;
+      const queued = early.get(n) ?? [];
+      early.delete(n);
+      for (const f of queued) f(s);
+    })
     .catch((e) => s.term.write(`\r\n\x1b[31m${e}\x1b[0m\r\n`))
-    .finally(() => (s.starting = undefined));
+    .finally(() => {
+      s.starting = undefined;
+      if (!--spawning) early.clear();
+    });
 }
 
 function show(on: boolean, focus = true) {
