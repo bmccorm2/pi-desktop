@@ -1,8 +1,9 @@
 // Toasts (setting) when a session finishes or needs input: a native notification while the window is
-// unfocused, an in-app toast while another tab is active. Clicking one focuses that tab.
+// unfocused or in Chat mode, an in-app toast while another tab is active. Clicking one focuses that tab.
 // In a browser (web access) the native notification is a browser one.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { focusTab, tabInfo, tabStates, type State } from "./chat";
+import { chatMode } from "./chat-view";
 import { el } from "./dom";
 import { settings } from "./settings";
 import { TAURI, invoke, listen } from "./transport";
@@ -44,8 +45,10 @@ document.addEventListener("tab-state", () => {
     if (!was || was === s || !settings.toasts) continue;
     const body = s === "needs-input" ? "Needs input" : s === "idle" && was === "running" ? "Finished" : undefined;
     const info = tabInfo(id);
-    if (!body || !info || (focused && info.active)) continue;
-    if (focused) inApp(id, info.title, body);
+    // In Chat mode the tabs (and in-app toasts) are under the chat view: notify as if unfocused.
+    const seen = focused && !chatMode();
+    if (!body || !info || (seen && info.active)) continue;
+    if (seen) inApp(id, info.title, body);
     else if (TAURI) invoke("notify", { tab: id, title: info.title, body, sound: settings.sound }).catch(console.warn);
     else browserNotify(id, info.title, body);
   }

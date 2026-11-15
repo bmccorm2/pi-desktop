@@ -20,10 +20,6 @@ pub fn app_dir(app: &AppHandle) -> PathBuf {
         .join("pi-desktop")
 }
 
-pub fn chat_dir(app: &AppHandle) -> String {
-    normalize(&app_dir(app).join("chat").to_string_lossy())
-}
-
 pub fn sessions_root() -> PathBuf {
     let agent = std::env::var("PI_CODING_AGENT_DIR")
         .ok()
@@ -305,8 +301,6 @@ pub struct Folder {
 #[derive(Serialize)]
 pub struct Snapshot {
     folders: Vec<Folder>,
-    chats: SessionList,
-    chat_dir: String,
 }
 
 // Parses newest-first and stops once both lists are full, so old history isn't read.
@@ -371,17 +365,10 @@ fn snapshot(dir: &Path, cache: &Cache) -> Result<Snapshot, String> {
             path,
         })
         .collect();
-    let chat_dir = normalize(&dir.join("chat").to_string_lossy());
-    let chats = list(&chat_dir, &archived, &summaries, &mut cache, &mut seen);
     cache.retain(|k, _| seen.contains(k));
     // The watcher only reacts to these dirs.
-    let dirs = cfg.open.iter().map(String::as_str).chain([chat_dir.as_str()]);
-    *WATCHED.lock().unwrap() = dirs.map(|p| dir_name(&session_dir_for(&normalize(p)))).collect();
-    Ok(Snapshot {
-        folders,
-        chats,
-        chat_dir,
-    })
+    *WATCHED.lock().unwrap() = cfg.open.iter().map(|p| dir_name(&session_dir_for(&normalize(p)))).collect();
+    Ok(Snapshot { folders })
 }
 
 // ---------- commands ----------
@@ -444,7 +431,7 @@ pub fn archive_session(app: AppHandle, id: String, archived: bool) -> Result<(),
 
 pub struct Watcher(#[allow(dead_code)] notify::RecommendedWatcher);
 
-// Session dir names of the listed folders and chats; set by `snapshot`.
+// Session dir names of the listed folders; set by `snapshot`.
 static WATCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn dir_name(p: &Path) -> String {

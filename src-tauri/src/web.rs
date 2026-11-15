@@ -214,7 +214,7 @@ async fn dispatch(app: &AppHandle, cmd: &str, a: &Value) -> Result<Value, String
         "close_folder" => val(sessions::close_folder(app, arg(a, "path")?)?),
         "reorder_folders" => val(sessions::reorder_folders(app, arg(a, "paths")?)?),
         "archive_session" => val(sessions::archive_session(app, arg(a, "id")?, arg(a, "archived")?)?),
-        "rpc_spawn" => val(rpc::rpc_spawn(app.clone(), app.state(), arg(a, "cwd")?, arg(a, "session")?).await?),
+        "rpc_spawn" => val(rpc::rpc_spawn(app.state(), arg(a, "cwd")?, arg(a, "session")?).await?),
         "rpc_send" => rpc::rpc_send(app.state(), arg(a, "tab")?, arg(a, "cmd")?).await,
         "rpc_kill" => {
             rpc::rpc_kill(app.state(), arg(a, "tab")?);

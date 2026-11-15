@@ -1,3 +1,4 @@
+mod chat_view;
 mod git;
 mod notify;
 mod pty;
@@ -139,6 +140,7 @@ pub fn run() {
         .manage(sessions::Cache::default())
         .manage(pty::Ptys::default())
         .manage(git::Watchers::default())
+        .manage(chat_view::ChatOrigin::default())
         .setup(|app| {
             let (m, items) = menu(app.handle())?;
             app.set_menu(m)?;
@@ -192,6 +194,9 @@ pub fn run() {
             git::git_log,
             git::git_branches,
             git::git_watch,
+            chat_view::chat_view_show,
+            chat_view::chat_view_bounds,
+            chat_view::chat_view_hide,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -27,6 +27,12 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
 
 ## Milestones
 
+**Progress tracking (required):** As soon as you finish a task, tick its box (`- [x]`) in this file, before you start the next task. Do not save the ticks for the end. The user watches this file to follow your progress.
+
+**Git workflow (required):** Before you start a task, create a new feature branch for it. When the task is done, commit it to that branch. Whether to ask first depends on what the user asked for:
+- If the user asked for one task (e.g. "do m3"), ask for approval before committing, and commit only after they approve.
+- If the user asked you to implement the whole `todo.md`, commit each task as you finish it without asking.
+
 - [x] **1.** Scaffold Tauri 2 with the dark theme and window layout (sidebar + tabs)
   - Use bun as the package manager: `bun create tauri-app`, pick bun and a vanilla TypeScript (Vite) template, then `bun install` and `bun run tauri dev`
   - In `tauri.conf.json`, set `beforeDevCommand` to `bun run dev` and `beforeBuildCommand` to `bun run build` (the scaffold fills these in when you choose bun)
@@ -58,7 +64,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Dev builds send as Terminal (unbundled binary has no bundle id), so a click there also activates Terminal
   - Not a code bug: usernoted gets each notification but doesn't show it (`log show --predicate 'process == "usernoted"'`). The log shows `authorizationStatus: Denied` for Terminal and an active Focus (`interruptionSuppression: delay`). `send()` blocking is expected: with wait-for-click it returns only on click, or once the notification leaves Notification Center
   - [x] Verify in dev with Terminal notifications allowed and Focus off; verify in-app toasts
-  - [ ] Bundled build (m10) asks for permission under its own id; verify there
+  - [x] Bundled build (m10) asks for permission under its own id; verify there
 - [x] **8.** Apply the JHI brand theme (dark): Slate backgrounds, Tangerine accent, Open Sans
   - `src/styles.css` `:root` vars: bg `#1f2227`, panel `#282b32`, border `#393d47`, text `#ffffff`/`#9c9ea3`, accent/warn Tangerine `#f06c00`, running spinner Iris `#00b9e4`, error `#eb9e9b`/`#d63d36`
   - Open Sans bundled via `@fontsource-variable/open-sans` (`@import` in `styles.css`; no network)
@@ -68,7 +74,7 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Shift+Tab in the prompt cycles the thinking level; Cmd+L (or clicking the footer model) opens the model picker
   - Settings lists the keyboard shortcuts (m4 and this one) and lets each be rebound, with Restore defaults
   - `src/keys.ts`: combos are `Ctrl+Alt+Shift+Cmd+<KeyboardEvent.code>` (localStorage `keys`), also valid menu accelerators; New/Close/Archive stay native menu items, rebound via `set_accelerator` (menu shortcuts are off while recording). Ctrl+W stays a fixed alias for Close tab
-- [ ] **10.** Package the app as an installable bundle
+- [x] **10.** Package the app as an installable bundle
 - [x] **11.** Web access: use the same UI from a browser while the desktop app runs (Settings → Web access shows the link)
   - 11.1 An `axum` HTTP + WebSocket server in the Rust backend (`web.rs`, port 8765 in `web.json`) serves the built UI through Tauri's asset resolver, exposes the browser-safe commands as `POST /api/<command>`, and pushes `rpc`, `rpc-exit`, `rpc-stderr`, and `sessions-changed` over `/ws`
   - 11.2 `src/transport.ts`: Tauri `invoke`/`listen` when `window.__TAURI_INTERNALS__` exists, otherwise fetch/WebSocket
@@ -85,8 +91,8 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - `src/terminal.ts` (`@xterm/xterm` + fit addon): one shell per folder, kept while the panel is hidden; the panel shows the active tab's folder's shell and follows tab switches (without taking focus); `exit` or the trash button ends that shell and hides the panel; the next toggle starts a new one. Drag the top edge to resize (height persists, double-click resets). ⌘ combos, the toggle, and tab cycling pass through to the app
   - Desktop only (not over web access). Rebindable as "Toggle terminal" in Settings
   - Activity bar: a 36px icon strip below the tab bar on the side opposite the sidebar (`#activity-bar` in `.main-body`); the terminal icon toggles the panel and is Tangerine while it's open. m13's Source Control icon goes here too. Hidden when empty (web access)
-  - [ ] Verify in `bun run tauri dev`: typing, colors, resize, `exit`, Cmd+C/Cmd+V
-- [ ] **13.** Source control panel like VS Code's: a Git-branch icon below the terminal icon in the activity bar opens a Source Control tab (in the tab bar, replacing the chat view like any tab) for the active tab's repo
+  - [x] Verify in `bun run tauri dev`: typing, colors, resize, `exit`, Cmd+C/Cmd+V
+- [x] **13.** Source control panel like VS Code's: a Git-branch icon below the terminal icon in the activity bar opens a Source Control tab (in the tab bar, replacing the chat view like any tab) for the active tab's repo
   - Backend `src-tauri/src/git.rs`: shell out to `git -C <cwd>` with the login PATH (uses the user's config, hooks, and credential helpers; no libgit2). Desktop only, like the terminal
     - `git_status {cwd} -> {root, branch, upstream, ahead, behind, staged[], unstaged[], untracked[], conflicts[]}` from `git status --porcelain=v2 --branch -z`; not a repo → `null`
     - `git_stage {cwd, paths}`, `git_unstage {cwd, paths}`, `git_discard {cwd, paths}` (tracked: `git restore`; untracked: delete), `git_commit {cwd, message, amend?, all?}`
@@ -105,11 +111,51 @@ A desktop app (first for Mac OS) for organizing and running pi coding-agent sess
   - Activity-bar icon shows a count badge of changed files (like VS Code); tooltip `Source Control (<shortcut>)`; rebindable "Toggle source control" (default Ctrl+Shift+G) in Settings
   - Status: branch name + ↑ahead ↓behind sync button at the bottom of the panel (click = pull then push)
   - Done: `src-tauri/src/git.rs` (tests: porcelain v2 parsing, a temp-repo round trip), `src/git.ts`. Tabs: `Tab` base class in `chat.ts` (`addView`, `nextViewId` = negative ids, `allTabs`, `currentTab`, `showTab`); ChatTab extends it. Discard confirms with the dialog plugin's `confirm` (`dialog:allow-message`). Rendering checked in Chrome with a mocked Tauri bridge (changes groups, commit menu, branchy graph lanes, ref badges, status bar)
-  - [ ] Verify in `bun run tauri dev` on this repo: stage/unstage/discard, commit, amend, graph with a remote branch, push/pull, non-repo folder, switching tabs between repos
-- [ ] **14.** Markdown preview tabs (desktop only): see todo.md and other `.md` docs rendered in the app
+  - [x] Verify in `bun run tauri dev` on this repo: stage/unstage/discard, commit, amend, graph with a remote branch, push/pull, non-repo folder, switching tabs between repos
+- [x] **14.** Markdown preview tabs (desktop only): see todo.md and other `.md` docs rendered in the app
   - Done: `src/markdown.ts` (`MdTab`, titled with the file name; re-reads the file every 1s while shown, so agent edits appear live; relative `.md` links open their own preview). Backend `read_text_file {path}` in `lib.rs` (`~/` expanded, 5 MB cap; not exposed over web access). `renderMd()` in `chat.ts` is shared with chat replies
   - Open it from the activity-bar file icon (the active tab's `<cwd>/todo.md`; closes when a preview is active) or the eye button on any read/write/edit tool card whose path ends in `.md`
-  - [ ] Verify in `bun run tauri dev`
+  - [x] Verify in `bun run tauri dev`
+- [x] **15.** Chat mode shows chat-app (the web chat on the vps) instead of local pi chats
+  - **Goal:** the Chat section of pi-desktop shows the same chats as the chat-app web version and the phone. chat-app (`~/src/chat-app`, SvelteKit + Pi Durable, deployed at `https://chat1.mccormick.sh` behind Cloudflare Access) is the only chat store. pi-desktop embeds it; it does not talk to its API. chat-app needs **no changes**.
+  - **Before you start:** run `git status`. If the tree is not clean (Bryan had uncommitted work in 9 files when this was written), stop and ask Bryan. Never commit, stash or discard his changes. Branch: `feat/m15-chat-app-view` from `main`.
+  - **Decisions** (final, don't reopen):
+    - The view is a native Tauri **child webview** in the main window (label `chat`), not an `<iframe>`. An iframe would break the Cloudflare Access login and its cookie (third-party cookie in WKWebView; the Access login page refuses framing). Child webviews need Tauri's `unstable` cargo feature: `tauri = { version = "2", features = ["unstable"] }` in `src-tauri/Cargo.toml`.
+    - Layout in Chat mode: the chat view covers the whole `#main` area (tab bar, open tab, terminal, activity bar). pi-desktop's sidebar shows only the brand, the Code/Chat switch and the footer (Settings, build stamp); `#folders` is empty. chat-app's own sidebar lists the chats. Code tabs keep running in the background, unchanged.
+    - Switching to Code hides the view; it is never closed or reloaded, so a streaming answer keeps going and switching back is instant. The view is created the first time Chat mode is shown (also at startup when the saved mode is `chat`).
+    - New setting `chatUrl` (string, default `https://chat1.mccormick.sh`), shown in Settings as a text input in a new "Chat" group with the hint "The chat app shown in Chat mode". Saved in the existing `settings` localStorage object. Changing it navigates the existing view to the new URL (on blur or Enter; ignore values that aren't `http:`/`https:` URLs).
+    - Navigation inside the view: allowed when the URL's origin is the `chatUrl` origin or the host ends in `.cloudflareaccess.com` (the Access login and logout). Any other navigation, and every new-window request (`target="_blank"` links), opens in the system browser and is blocked in the view.
+    - The Access login (email + one-time PIN) happens inside the view the first time. Cookies persist in the app's default WebKit data store, so it stays signed in for the Access session (720h).
+    - Remove the local-chat feature entirely: the `#new-chat` button, the chat list, the app data `chat` folder handling, and the `--no-tools` spawn for it. Old chat session files stay on disk untouched; nothing reads them anymore.
+    - Web access (browser, `TAURI` false): clicking Chat opens `chatUrl` in a new tab (`openUrl`) and the app stays in Code mode. A saved mode of `chat` loads as `code` in a browser.
+    - While any `<dialog>` is open in the main webview (Settings, the picker), the chat view is hidden, since a native webview sits above all HTML. It reappears when the dialog closes, if still in Chat mode.
+    - In Chat mode, toasts for code sessions use the native-notification path (as if the window were unfocused), because in-app toasts would be hidden under the view. Clicking such a notification focuses that tab, which switches to Code mode.
+    - The native menu items New thread / Close tab / Archive thread (Cmd+N/W/X) and Choose model (Cmd+L) do nothing in Chat mode. Keydown shortcuts (Ctrl+Tab, terminal, etc.) don't reach the main webview while the chat view has focus; that's accepted.
+  - **Backend** (new `src-tauri/src/chat_view.rs`, registered in `lib.rs` `generate_handler!`, desktop only: not added to `web.rs` dispatch):
+    - `chat_view_show {url, x, y, width, height}` (logical px): first call → `app.get_window("main")` + `add_child(WebviewBuilder::new("chat", WebviewUrl::External(url)).background_color(#16181d).on_navigation(...).on_new_window(...), LogicalPosition, LogicalSize)`. Later calls: if the view's current URL origin differs from `url`'s origin, `navigate(url)`; then `set_position`, `set_size`, `show`, `set_focus`. Keep the allowed origin in shared state (e.g. `Mutex<Option<Url>>` in `app.manage`) so `on_navigation` sees setting changes.
+    - `chat_view_bounds {x, y, width, height}`: `set_position` + `set_size` if the view exists, else no-op.
+    - `chat_view_hide`: `hide()` if the view exists, then focus the main webview (`app.get_webview("main")`).
+    - `on_navigation`: rule from Decisions; for a blocked URL, open it with `tauri_plugin_opener`'s `OpenerExt::opener().open_url(...)` and return `false`. `on_new_window`: always open in the system browser and return `NewWindowResponse::Deny`.
+    - The remote page must get **no** Tauri IPC: don't add the `chat` webview or the chat origin to any capability (`src-tauri/capabilities/default.json` stays as is apart from anything the build itself requires).
+    - Check signatures against the installed crate (`~/.cargo/registry/src/*/tauri-2.12.5/src/webview/mod.rs`: `on_navigation`, `on_new_window`; `src/window/mod.rs`: `add_child`). If `add_child` on the config-created `main` window misbehaves (main webview resized or hidden), create the main window in `setup` with `WindowBuilder` and add the main webview with `add_child(...).auto_resize()` instead, keeping the label `main` and the size/theme/background from `tauri.conf.json`; note what you did in `notes.md`.
+  - **Frontend:**
+    - `index.html`: remove `#new-chat`. Add `<div id="chat-host" hidden></div>` inside `#main` that fills it (CSS in `styles.css`: absolute, inset 0, background `--bg` of the theme); in Chat mode, the rest of `#main` stays in the DOM but is covered.
+    - New `src/chat-view.ts`: `showChat()` (unhide `#chat-host`, measure `getBoundingClientRect()`, `invoke("chat_view_show", {url: settings.chatUrl, ...rect})`), `hideChat()`. A `ResizeObserver` on `#chat-host` (covers window resize, sidebar resize, `sidebarRight`) sends `chat_view_bounds` while shown. A `MutationObserver` on `document.body` (`subtree`, `attributeFilter: ["open"]`) hides the view while any `dialog[open]` exists and re-shows it after. Desktop only (`TAURI`).
+    - `src/main.ts`: `setMode`/`render` call `showChat()`/`hideChat()` (desktop) or `openUrl(settings.chatUrl)` and stay in Code (browser). Drop `newChatBtn`, `Snapshot.chats`/`chat_dir`, the chat branch of `render`, and chats from `allRecent`. `followTab`: activating any tab calls `setMode("code")`.
+    - `src/chat.ts`: `newThread()` drops the `#new-chat` branch; the `new-thread`, `close-tab`, `archive-thread` and `model` listeners return early in Chat mode (export a `chatMode()` getter from `main.ts` or `chat-view.ts`; avoid an import cycle).
+    - `src/toast.ts`: in Chat mode, take the unfocused (native notification) path.
+    - `src/settings.ts`: `DEFAULTS` gets `chatUrl: "https://chat1.mccormick.sh"`; widen `set()` to accept a string; add the "Chat" group (desktop and browser).
+  - **Remove from the backend:** `sessions::chat_dir`, the `chats`/`chat_dir` fields and the chat dir in the watched dirs (`snapshot`), and the `--no-tools` branch in `rpc::rpc_spawn`. Keep `--no-tools` in `summary.rs` and the ignored test in `rpc.rs`.
+  - **Check:**
+    - `bun run build` passes; `cd src-tauri; and cargo test` passes.
+    - Local test without Access: in `~/src/chat-app` run `CHAT_FAUX=1 DATA_DIR=/tmp/x bunx vite dev --port 5199` (dev skips Access and fakes the model). Set Chat URL to `http://localhost:5199` in `bun run tauri dev`. Verify: Chat shows chat-app; send a message and see it stream; switch to Code mid-stream and back (answer kept streaming, no reload); resize the window and toggle "Sidebar on the right" (view follows); open Settings from Chat mode (view hides, then returns on close); a link in an answer opens in the system browser; the old New chat button and chat list are gone; Code tabs, terminal and source control still work; a code session finishing while in Chat mode shows a native notification, and clicking it switches to Code on that tab.
+    - IPC isolation: in the chat view's devtools (dev build), `window.__TAURI_INTERNALS__` is undefined or every `invoke` is rejected.
+    - Web access in a browser: Chat opens the chat URL in a new tab.
+    - Bryan checks the real one: default URL, Access login with PIN inside the app, chats match `https://chat1.mccormick.sh` on the phone, still signed in after an app restart.
+  - **Out of scope:** changes to chat-app; importing old local chats; a native chat UI using chat-app's API; offline use; the browser (web access) embedding chat-app.
+  - **Risks:** child webviews are behind Tauri's `unstable` flag; pin nothing new but note any quirk in `notes.md`. If Bryan's Access login ever uses an identity provider that blocks embedded browsers (e.g. Google), the in-app login fails; one-time PIN works.
+  - Done: `src-tauri/src/chat_view.rs` (`ChatOrigin` state, nav rule unit-tested), `src/chat-view.ts` (`chatMode()`, `setChatMode()`), Settings → Chat → Chat URL. `add_child` on the config-created `main` window, no `WindowBuilder` fallback needed so far. Branched from `feat/git` (`main` lacks m12–m14). `bun run build` and `cargo test` pass; `tauri dev` starts clean
+  - Still to check by hand in `bun run tauri dev` (GUI only): the local chat-app run from **Check** above, IPC isolation in the view's devtools, web access Chat button, and Bryan's real Access login
 
 ## Open questions (resolve during the build)
 

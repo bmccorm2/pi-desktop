@@ -1,10 +1,11 @@
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
 import { activeFile, activeTab, attachTabs, chatActive, closeSession, openSession, sessionStates, showLastChat, syncTitles, unreadFiles } from "./chat";
 import { el } from "./dom";
-import "./settings";
+import { setChatMode } from "./chat-view";
+import { settings } from "./settings";
 import { errorToast } from "./toast";
 import "./tooltip";
-import { TAURI, invoke, listen, pickFolder } from "./transport";
+import { TAURI, invoke, listen, openUrl, pickFolder } from "./transport";
 
 if (TAURI) import("./badge"); // the Dock badge; a browser has none
 // Host-only tools, not over web access; loaded in order so their activity-bar icons stack chat, terminal, Source Control, markdown.
@@ -26,11 +27,10 @@ document.querySelector("#build-stamp")!.textContent = __BUILD__;
 interface Session { id: string; file: string; cwd: string; title: string; modified: number; named: boolean }
 interface SessionList { recent: Session[]; archived: Session[] }
 interface Folder extends SessionList { path: string }
-interface Snapshot { folders: Folder[]; chats: SessionList; chat_dir: string }
+interface Snapshot { folders: Folder[] }
 
 const foldersEl = document.querySelector<HTMLElement>("#folders")!;
 const openBtn = document.querySelector<HTMLElement>("#open-folder")!;
-const newChatBtn = document.querySelector<HTMLElement>("#new-chat")!;
 
 // Config changes refresh via the backend's `sessions-changed`, so no refresh here.
 function button(label: string | Node, title: string, onClick: () => Promise<unknown>) {
@@ -53,9 +53,10 @@ function ago(ms: number) {
 }
 
 const collapsed = new Set<string>(JSON.parse(localStorage.getItem("collapsed") ?? "[]"));
-const showArchived = new Set<string>(); // folder paths (or chat dir) with Archived expanded
+const showArchived = new Set<string>(); // folder paths with Archived expanded
 let last: Snapshot | undefined;
-let mode = localStorage.getItem("mode") === "chat" ? "chat" : "code";
+// Chat mode shows chat-app (src/chat-view.ts) over #main; a browser opens it in a new tab instead.
+let mode = TAURI && localStorage.getItem("mode") === "chat" ? "chat" : "code";
 
 function sessionRow(s: Session, archived: boolean) {
   const row = el("div", archived ? "session archived" : "session");
@@ -166,19 +167,15 @@ function render(snap: Snapshot) {
   last = snap;
   document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
   openBtn.hidden = mode !== "code";
-  newChatBtn.hidden = mode !== "chat";
-  if (mode === "chat") {
-    const box = el("section", "folder chats");
-    box.append(...sessionRows(snap.chat_dir, snap.chats, "No chats"));
-    foldersEl.replaceChildren(box);
-  } else foldersEl.replaceChildren(...snap.folders.map(folderBox));
+  // chat-app has its own chat list.
+  foldersEl.replaceChildren(...(mode === "chat" ? [] : snap.folders.map(folderBox)));
   applyStates();
   summarize(snap);
 }
 
 // Generate AI titles in the background for recent sessions that changed (named ones keep their name).
 const summarized = new Map<string, number>(); // file -> modified when last asked
-const allRecent = (snap: Snapshot) => [...snap.folders.flatMap((f) => f.recent), ...snap.chats.recent];
+const allRecent = (snap: Snapshot) => snap.folders.flatMap((f) => f.recent);
 function summarize(snap: Snapshot) {
   for (const s of allRecent(snap)) {
     if (s.named || summarized.get(s.file) === s.modified) continue;
@@ -204,22 +201,27 @@ function applyStates() {
 }
 document.addEventListener("tab-state", applyStates);
 
-// Switching to a tab shows its sidebar section (Chat for the chat dir, else Code).
+// Switching to another tab (or clicking a toast for one) shows Code. Tabs re-attached at load don't.
 let lastTab: number | undefined;
+let following = false;
 function followTab() {
   const t = activeTab();
-  if (!t || t.id === lastTab || !last) return;
+  if (!following || !t || t.id === lastTab) return;
   lastTab = t.id;
-  setMode(t.cwd.replace(/\/+$/, "") === last.chat_dir ? "chat" : "code");
+  setMode("code");
 }
 document.addEventListener("tab-state", followTab);
+document.addEventListener("tab-focus", () => setMode("code"));
 
 function setMode(m: string) {
+  if (m === "chat" && !TAURI) return void openUrl(settings.chatUrl).catch(showError);
   if (m === mode) return;
   mode = m;
   localStorage.setItem("mode", mode);
+  setChatMode(mode === "chat");
   if (last) render(last);
 }
+setChatMode(mode === "chat");
 
 function showError(e: unknown) {
   console.error(e);
@@ -234,7 +236,6 @@ async function refresh() {
   pending = true;
   try {
     render(await invoke<Snapshot>("list_folders"));
-    followTab(); // tabs restored before the first snapshot
   } catch (e) {
     showError(e);
   } finally {
@@ -254,9 +255,6 @@ openBtn.addEventListener("click", async () => {
   // Open the folder, then a new session in it.
   await invoke<string>("open_folder", { path }).then((p) => openSession(p)).catch(showError);
 });
-
-newChatBtn.append(createElement(SquarePen, { class: "icon" }));
-newChatBtn.addEventListener("click", () => last && openSession(last.chat_dir).catch(showError));
 
 document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => {
   b.prepend(createElement(b.dataset.mode === "chat" ? MessageSquare : Code, { class: "icon" }));
@@ -297,9 +295,12 @@ document.querySelector<HTMLElement>("#nav-backdrop")!.onclick = () => setNav(fal
 sidebar.addEventListener("click", (e) => {
   const t = e.target as Element;
   if (t.closest(".row-action")) return; // archive/restore stays in the drawer
-  if (t.closest(".session[data-file], #new-chat, [title='New session']")) setNav(false);
+  if (t.closest(".session[data-file], [title='New session']")) setNav(false);
 }, true); // capture: row buttons stop propagation
 
 listen("sessions-changed", refresh);
 refresh();
-attachTabs().catch(console.error);
+attachTabs().catch(console.error).finally(() => {
+  lastTab = activeTab()?.id;
+  following = true;
+});

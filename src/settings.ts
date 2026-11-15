@@ -4,12 +4,13 @@ import { el } from "./dom";
 import { ACTIONS, type Action, combo, isModifier, keys, label, resetKeys, setKey, syncMenu } from "./keys";
 import { TAURI, invoke, openUrl } from "./transport";
 
-const DEFAULTS = { badgeDone: true, toasts: true, sound: true, sidebarRight: false };
+const DEFAULTS = { badgeDone: true, toasts: true, sound: true, sidebarRight: false, chatUrl: "https://chat1.mccormick.sh" };
 type Key = keyof typeof DEFAULTS;
+type BoolKey = { [K in Key]: (typeof DEFAULTS)[K] extends boolean ? K : never }[Key];
 
 export const settings: typeof DEFAULTS = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") };
 
-function set(key: Key, value: boolean) {
+function set<K extends Key>(key: K, value: (typeof DEFAULTS)[K]) {
   settings[key] = value;
   localStorage.setItem("settings", JSON.stringify(settings));
   document.dispatchEvent(new Event("settings-changed"));
@@ -19,7 +20,7 @@ const applyLayout = () => document.body.classList.toggle("sidebar-right", settin
 applyLayout();
 document.addEventListener("settings-changed", applyLayout);
 
-function toggle(key: Key, label: string, hint: string) {
+function toggle(key: BoolKey, label: string, hint: string) {
   const row = el("label", "setting");
   const box = el("input", "");
   box.type = "checkbox";
@@ -28,6 +29,30 @@ function toggle(key: Key, label: string, hint: string) {
   const text = el("span", "");
   text.append(el("span", "setting-label", label), el("span", "setting-hint", hint));
   row.append(box, text);
+  return row;
+}
+
+// Chat mode's URL; saved on blur or Enter, and only when it's an http(s) URL.
+function chatUrlInput() {
+  const row = el("label", "setting setting-text");
+  const input = el("input", "text-input");
+  input.type = "url";
+  input.spellcheck = false;
+  input.value = settings.chatUrl;
+  const save = () => {
+    const v = input.value.trim();
+    let ok = false;
+    try {
+      ok = ["http:", "https:"].includes(new URL(v).protocol);
+    } catch {}
+    if (!ok) return void (input.value = settings.chatUrl);
+    if (v !== settings.chatUrl) set("chatUrl", v);
+  };
+  input.onblur = save;
+  input.onkeydown = (ev) => ev.key === "Enter" && (ev.preventDefault(), save());
+  const text = el("span", "");
+  text.append(el("span", "setting-label", "Chat URL"), el("span", "setting-hint", "The chat app shown in Chat mode"), input);
+  row.append(text);
   return row;
 }
 
@@ -140,6 +165,7 @@ body.append(
         ]
       : []),
   ),
+  group("Chat", chatUrlInput()),
   ...(TAURI ? [webGroup] : []),
   shortcuts,
 );

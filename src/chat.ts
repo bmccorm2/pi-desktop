@@ -3,6 +3,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
 import { ArrowUp, Check, Copy, createElement, Eye, Info, Square } from "lucide";
 import { marked } from "marked";
+import { chatMode } from "./chat-view";
 import { el, plain } from "./dom";
 import { held, matches } from "./keys";
 import { pick } from "./picker";
@@ -236,9 +237,12 @@ export function syncTitles(titles: Map<string, string>) {
   }
 }
 
+/** Shows tab `id` (from a toast or notification click), switching to Code mode. */
 export function focusTab(id: number) {
   const t = tabs.get(id);
-  if (t) activate(t);
+  if (!t) return;
+  document.dispatchEvent(new Event("tab-focus"));
+  activate(t);
 }
 
 /** A tab in the tab bar with a pane in #tab-content. ChatTab runs pi; other views (git.ts) extend this directly. */
@@ -1357,18 +1361,15 @@ export async function attachTabs() {
 }
 
 // Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+X archive and close,
-// Cmd+L pick a model.
-// In the Chat section, a new chat (via the sidebar's new-chat button) even when the active tab is a code thread.
+// Cmd+L pick a model. None of them act in Chat mode (chat-app is on screen, not the tabs).
 function newThread() {
-  const chatBtn = document.querySelector<HTMLElement>("#new-chat");
-  if (chatBtn && !chatBtn.hidden) chatBtn.click();
-  else if (active) openSession(active.cwd).catch(console.error);
+  if (active) openSession(active.cwd).catch(console.error);
 }
-listen("new-thread", newThread);
-listen("close-tab", () => active?.close());
+listen("new-thread", () => chatMode() || newThread());
+listen("close-tab", () => chatMode() || active?.close());
 const chat = () => (active instanceof ChatTab ? active : undefined);
-listen("archive-thread", () => (chat() ? chat()!.archive() : active?.close()));
-listen("model", () => !document.querySelector("dialog[open]") && chat()?.pickModel());
+listen("archive-thread", () => chatMode() || (chat() ? chat()!.archive() : active?.close()));
+listen("model", () => !chatMode() && !document.querySelector("dialog[open]") && chat()?.pickModel());
 
 // Ctrl+W closes the tab; next/prev tab (Ctrl+Tab / Ctrl+Shift+Tab) cycle tabs in MRU order; Cmd+L picks a model.
 // Not while a modal (Settings, picker) is open: Settings may be recording a shortcut.

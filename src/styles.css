@@ -245,6 +245,20 @@ body.sidebar-right .sidebar-brand {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+/* Chat mode: the native chat-app webview (src/chat-view.ts) sits on this box, covering #main. */
+#chat-host {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: var(--bg);
+  color: var(--text-dim);
+  padding: 16px;
+}
+#chat-host[hidden] {
+  display: none;
 }
 
 .topbar {
@@ -1108,6 +1122,30 @@ dialog.settings::backdrop {
 
 .settings-group .setting + .setting {
   margin-top: 10px;
+}
+
+.setting-text {
+  cursor: default;
+}
+.setting-text > span {
+  flex: 1;
+  min-width: 0;
+}
+.setting .text-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 8px;
+  font: 12px ui-monospace, Menlo, monospace;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  outline: none;
+}
+.setting .text-input:focus {
+  border-color: var(--accent);
 }
 
 .toasts {
