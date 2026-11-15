@@ -1358,7 +1358,13 @@ export async function attachTabs() {
 
 // Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+X archive and close,
 // Cmd+L pick a model.
-listen("new-thread", () => active && openSession(active.cwd).catch(console.error));
+// In the Chat section, a new chat (via the sidebar's new-chat button) even when the active tab is a code thread.
+function newThread() {
+  const chatBtn = document.querySelector<HTMLElement>("#new-chat");
+  if (chatBtn && !chatBtn.hidden) chatBtn.click();
+  else if (active) openSession(active.cwd).catch(console.error);
+}
+listen("new-thread", newThread);
 listen("close-tab", () => active?.close());
 const chat = () => (active instanceof ChatTab ? active : undefined);
 listen("archive-thread", () => (chat() ? chat()!.archive() : active?.close()));
@@ -1387,7 +1393,7 @@ document.addEventListener(
     } else if (!TAURI && (matches(ev, "new-thread") || matches(ev, "close-tab") || matches(ev, "archive-thread"))) {
       // Native menu items in the app; the browser may keep some combos (Cmd+W, Cmd+N) for itself.
       ev.preventDefault();
-      if (matches(ev, "new-thread")) active && openSession(active.cwd).catch(console.error);
+      if (matches(ev, "new-thread")) newThread();
       else if (matches(ev, "close-tab")) active?.close();
       else if (chat()) chat()!.archive();
       else active?.close();

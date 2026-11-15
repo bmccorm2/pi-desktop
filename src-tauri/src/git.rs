@@ -1,4 +1,4 @@
-// Source control (m13): shells out to `git -C <dir>` with the login PATH, so the user's config, hooks, and
+// Git graph (m13): shells out to `git -C <dir>` with the login PATH, so the user's config, hooks, and
 // credential helpers apply (no libgit2). Desktop only, not exposed over web access. Event: `git-changed` {root}.
 // Callers pass the repo root (from `git_status`) as `cwd`; paths are relative to it.
 use serde::Serialize;
@@ -38,91 +38,22 @@ fn git<S: AsRef<OsStr>>(dir: &str, args: impl IntoIterator<Item = S>) -> Result<
     if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(err_text(&o)) }
 }
 
-fn with_paths<'a>(args: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
-    args.iter().copied().chain(["--"]).chain(paths.iter().map(String::as_str)).collect()
-}
-
 // ---------- status ----------
 
-#[derive(Serialize, Debug, PartialEq)]
-pub struct Change {
-    path: String,
-    orig: Option<String>, // renamed from
-    status: char,         // M A D R T, U = untracked, C = conflict
-}
-
-#[derive(Serialize, Default, Debug)]
+#[derive(Serialize, Debug)]
 pub struct Status {
     root: String,
-    branch: Option<String>, // None when detached
-    head: Option<String>,   // commit id; None before the first commit
-    upstream: Option<String>,
-    ahead: u32,
-    behind: u32,
-    staged: Vec<Change>,
-    unstaged: Vec<Change>,
-    untracked: Vec<Change>,
-    conflicts: Vec<Change>,
+    head: Option<String>,     // commit id; None before the first commit
+    upstream: Option<String>, // e.g. "origin/main"
+    changes: usize,           // changed files (staged, unstaged, untracked, conflicted)
 }
 
-fn parse_status(out: &str, root: String) -> Status {
-    let mut s = Status { root, ..Default::default() };
-    let mut it = out.split('\0').filter(|e| !e.is_empty());
-    let change = |path: &str, orig: Option<&str>, c: char| Change {
-        path: path.into(),
-        orig: orig.map(Into::into),
-        status: if c == 'C' { 'A' } else { c }, // copied: a new file
-    };
-    while let Some(e) = it.next() {
-        if let Some(h) = e.strip_prefix("# ") {
-            let (k, v) = h.split_once(' ').unwrap_or((h, ""));
-            match k {
-                "branch.oid" if v != "(initial)" => s.head = Some(v.into()),
-                "branch.head" if v != "(detached)" => s.branch = Some(v.into()),
-                "branch.upstream" => s.upstream = Some(v.into()),
-                "branch.ab" => {
-                    for n in v.split(' ') {
-                        if let Some(a) = n.strip_prefix('+') {
-                            s.ahead = a.parse().unwrap_or(0);
-                        } else if let Some(b) = n.strip_prefix('-') {
-                            s.behind = b.parse().unwrap_or(0);
-                        }
-                    }
-                }
-                _ => {}
-            }
-            continue;
-        }
-        let (kind, rest) = e.split_at(1);
-        let rest = rest.trim_start();
-        match kind {
-            "1" | "2" => {
-                // 1 XY sub mH mI mW hH hI path / 2 ... Xscore path \0 orig
-                let f: Vec<&str> = rest.splitn(if kind == "1" { 8 } else { 9 }, ' ').collect();
-                let (Some(xy), Some(path)) = (f.first(), f.last()) else { continue };
-                let orig = if kind == "2" { it.next() } else { None };
-                let mut xy = xy.chars();
-                let (x, y) = (xy.next().unwrap_or('.'), xy.next().unwrap_or('.'));
-                if x != '.' {
-                    s.staged.push(change(path, orig, x));
-                }
-                if y != '.' {
-                    s.unstaged.push(change(path, None, y));
-                }
-            }
-            "u" => {
-                if let Some(path) = rest.splitn(10, ' ').nth(9) {
-                    s.conflicts.push(Change { path: path.into(), orig: None, status: 'C' });
-                }
-            }
-            "?" => s.untracked.push(change(rest, None, 'U')),
-            _ => {}
-        }
-    }
-    s
+fn ok_line(dir: &str, args: &[&str]) -> Result<Option<String>, String> {
+    let o = run(dir, args)?;
+    Ok(o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty()))
 }
 
-/// Status of the repo containing `cwd`; None when it isn't in one.
+/// The repo containing `cwd`; None when it isn't in one.
 #[tauri::command(async)]
 pub fn git_status(cwd: String) -> Result<Option<Status>, String> {
     let o = run(&cwd, ["rev-parse", "--show-toplevel"])?;
@@ -131,59 +62,11 @@ pub fn git_status(cwd: String) -> Result<Option<Status>, String> {
         return if e.contains("not a git repository") { Ok(None) } else { Err(e) };
     }
     let root = String::from_utf8_lossy(&o.stdout).trim().to_string();
-    let out = git(&root, ["status", "--porcelain=v2", "--branch", "-z", "-uall"])?;
-    Ok(Some(parse_status(&out, root)))
-}
-
-#[tauri::command(async)]
-pub fn git_init(cwd: String) -> Result<(), String> {
-    git(&cwd, ["init"]).map(drop)
-}
-
-// ---------- index and work tree ----------
-
-#[tauri::command(async)]
-pub fn git_stage(cwd: String, paths: Vec<String>) -> Result<(), String> {
-    git(&cwd, with_paths(&["add", "-A"], &paths)).map(drop)
-}
-
-#[tauri::command(async)]
-pub fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), String> {
-    // `reset` rather than `restore --staged`: it also works before the first commit.
-    git(&cwd, with_paths(&["reset", "-q"], &paths)).map(drop)
-}
-
-/// Reverts work-tree changes: tracked files back to the index, untracked files deleted (`git clean`).
-#[tauri::command(async)]
-pub fn git_discard(cwd: String, paths: Vec<String>) -> Result<(), String> {
-    let listed = git(&cwd, with_paths(&["ls-files", "-z"], &paths))?;
-    let tracked: Vec<String> = listed.split('\0').filter(|p| !p.is_empty()).map(Into::into).collect();
-    let untracked: Vec<String> = paths.iter().filter(|p| !tracked.contains(p)).cloned().collect();
-    if !tracked.is_empty() {
-        git(&cwd, with_paths(&["restore"], &tracked))?;
-    }
-    if !untracked.is_empty() {
-        git(&cwd, with_paths(&["clean", "-f", "-q"], &untracked))?;
-    }
-    Ok(())
-}
-
-/// `all` commits every tracked change (nothing staged); an empty message on amend keeps the old one.
-#[tauri::command(async)]
-pub fn git_commit(cwd: String, message: String, amend: Option<bool>, all: Option<bool>) -> Result<(), String> {
-    let mut args = vec!["commit"];
-    if amend == Some(true) {
-        args.push("--amend");
-    }
-    if all == Some(true) {
-        args.push("-a");
-    }
-    if message.trim().is_empty() {
-        args.push("--no-edit");
-    } else {
-        args.extend(["-m", &message]);
-    }
-    git(&cwd, args).map(drop)
+    let head = ok_line(&root, &["rev-parse", "-q", "--verify", "HEAD"])?;
+    let upstream = ok_line(&root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])?;
+    // One line per file (renames too; odd paths are quoted, so no embedded newlines).
+    let changes = git(&root, ["status", "--porcelain", "-uall"])?.lines().count();
+    Ok(Some(Status { root, head, upstream, changes }))
 }
 
 // ---------- history ----------
@@ -255,38 +138,6 @@ pub fn git_branches(cwd: String) -> Result<Vec<Branch>, String> {
         .collect())
 }
 
-/// Switches to a local branch, or creates a tracking branch for a remote one ("origin/x" → "x").
-#[tauri::command(async)]
-pub fn git_checkout(cwd: String, branch: String) -> Result<(), String> {
-    if branch.starts_with('-') {
-        return Err("invalid branch name".into());
-    }
-    git(&cwd, ["checkout", &branch]).map(drop)
-}
-
-// ---------- remotes ----------
-
-#[tauri::command(async)]
-pub fn git_fetch(cwd: String) -> Result<(), String> {
-    git(&cwd, ["fetch", "--all"]).map(drop)
-}
-
-#[tauri::command(async)]
-pub fn git_pull(cwd: String) -> Result<(), String> {
-    git(&cwd, ["pull"]).map(drop)
-}
-
-/// Pushes the current branch; without an upstream, sets one on `origin` (or the only remote).
-#[tauri::command(async)]
-pub fn git_push(cwd: String) -> Result<(), String> {
-    if run(&cwd, ["rev-parse", "--abbrev-ref", "@{u}"])?.status.success() {
-        return git(&cwd, ["push"]).map(drop);
-    }
-    let remotes = git(&cwd, ["remote"])?;
-    let remote = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next()).ok_or("No remote to push to")?;
-    git(&cwd, ["push", "-u", remote, "HEAD"]).map(drop)
-}
-
 // ---------- watcher ----------
 
 /// One file watcher per repo root, kept for the app's lifetime.
@@ -337,62 +188,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_porcelain_v2() {
-        let out = "# branch.oid abc\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\0\
-            1 .M N... 100644 100644 100644 h1 h2 src/a b.ts\0\
-            1 A. N... 000000 100644 100644 h1 h2 new.ts\0\
-            2 R. N... 100644 100644 100644 h1 h2 R100 to.ts\0from.ts\0\
-            u UU N... 100644 100644 100644 100644 h1 h2 h3 both.ts\0\
-            ? notes.md\0";
-        let s = parse_status(out, "/r".into());
-        assert_eq!((s.branch.as_deref(), s.upstream.as_deref(), s.ahead, s.behind), (Some("main"), Some("origin/main"), 2, 1));
-        assert_eq!(s.head.as_deref(), Some("abc"));
-        assert_eq!(s.unstaged, [Change { path: "src/a b.ts".into(), orig: None, status: 'M' }]);
-        assert_eq!(s.staged[0], Change { path: "new.ts".into(), orig: None, status: 'A' });
-        assert_eq!(s.staged[1], Change { path: "to.ts".into(), orig: Some("from.ts".into()), status: 'R' });
-        assert_eq!(s.conflicts, [Change { path: "both.ts".into(), orig: None, status: 'C' }]);
-        assert_eq!(s.untracked, [Change { path: "notes.md".into(), orig: None, status: 'U' }]);
-    }
-
-    #[test]
     fn repo_round_trip() {
         let dir = std::env::temp_dir().join(format!("pi-desktop-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let d = dir.to_string_lossy().to_string();
         assert!(git_status(d.clone()).unwrap().is_none());
-        git_init(d.clone()).unwrap();
+        git(&d, ["init"]).unwrap();
         for kv in [["user.name", "T"], ["user.email", "t@t"], ["commit.gpgsign", "false"]] {
             git(&d, ["config", kv[0], kv[1]]).unwrap();
         }
-        let root = git_status(d.clone()).unwrap().unwrap().root;
+        let s = git_status(d.clone()).unwrap().unwrap();
+        assert!(s.head.is_none() && s.upstream.is_none() && s.changes == 0);
+        std::fs::write(dir.join("a"), "").unwrap();
+        assert_eq!(git_status(d.clone()).unwrap().unwrap().changes, 1);
+        std::fs::remove_file(dir.join("a")).unwrap();
+        let root = s.root;
         assert!(git_log(root.clone(), None, None).unwrap().is_empty());
-        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
-        let s = git_status(root.clone()).unwrap().unwrap();
-        assert_eq!(s.untracked.len(), 1);
-
-        git_stage(root.clone(), vec!["a.txt".into()]).unwrap();
-        git_unstage(root.clone(), vec!["a.txt".into()]).unwrap(); // before the first commit
-        git_stage(root.clone(), vec!["a.txt".into()]).unwrap();
-        assert_eq!(git_status(root.clone()).unwrap().unwrap().staged[0].status, 'A');
-        git_commit(root.clone(), "first".into(), None, None).unwrap();
-
-        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
-        std::fs::write(dir.join("b.txt"), "new\n").unwrap();
-        git_discard(root.clone(), vec!["a.txt".into(), "b.txt".into()]).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
-        assert!(!dir.join("b.txt").exists());
-
-        std::fs::write(dir.join("a.txt"), "three\n").unwrap();
-        git_commit(root.clone(), "second".into(), None, Some(true)).unwrap(); // smart commit
-        git_commit(root.clone(), "second, amended".into(), Some(true), None).unwrap();
+        for m in ["first", "second"] {
+            git(&root, ["commit", "--allow-empty", "-m", m]).unwrap();
+        }
         let log = git_log(root.clone(), None, None).unwrap();
         assert_eq!(log.len(), 2);
-        assert_eq!(log[0].message, "second, amended");
+        assert_eq!(log[0].message, "second");
         assert_eq!(log[0].parents, [log[1].hash.clone()]);
         assert!(log[0].refs[0].starts_with("HEAD -> refs/heads/"), "{:?}", log[0].refs);
+        assert_eq!(git_status(root.clone()).unwrap().unwrap().head, Some(log[0].hash.clone()));
         assert_eq!(git_branches(root.clone()).unwrap().len(), 1);
-        assert!(git_push(root.clone()).unwrap_err().contains("No remote"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

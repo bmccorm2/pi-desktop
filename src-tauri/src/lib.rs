@@ -29,17 +29,18 @@ fn set_accelerator(menu: tauri::State<TabMenu>, id: String, accel: Option<String
 }
 
 // Default menu, but Cmd+W closes the active tab instead of the (only) window, and Cmd+X archives
-// the thread instead of cutting (Cut is removed).
+// the thread instead of cutting (Cut is removed). Minimize is removed so Cmd+M can preview .md files.
 fn menu(app: &tauri::AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TabMenu)> {
     let menu = Menu::default(app)?;
     let mut items = Vec::new();
     let close_window = PredefinedMenuItem::close_window(app, None)?.text()?;
     let cut = PredefinedMenuItem::cut(app, None)?.text()?;
+    let minimize = PredefinedMenuItem::minimize(app, None)?.text()?;
     for kind in menu.items()? {
         let MenuItemKind::Submenu(sub) = kind else { continue };
         for item in sub.items()? {
             if let MenuItemKind::Predefined(p) = &item
-                && [&close_window, &cut].contains(&&p.text()?)
+                && [&close_window, &cut, &minimize].contains(&&p.text()?)
             {
                 sub.remove(p)?;
             }
@@ -114,6 +115,21 @@ fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+// Names of the .md/.markdown files directly in `dir` (the markdown preview's activity-bar icon cycles through them).
+#[tauri::command(async)]
+fn list_md_files(dir: String) -> Result<Vec<String>, String> {
+    let entries = std::fs::read_dir(&dir).map_err(|e| format!("{dir}: {e}"))?;
+    Ok(entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| {
+            let l = n.to_lowercase();
+            l.ends_with(".md") || l.ends_with(".markdown")
+        })
+        .collect())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -167,22 +183,14 @@ pub fn run() {
             git_branch,
             open_in_codium,
             read_text_file,
+            list_md_files,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
             pty::pty_kill,
             git::git_status,
-            git::git_init,
-            git::git_stage,
-            git::git_unstage,
-            git::git_discard,
-            git::git_commit,
             git::git_log,
             git::git_branches,
-            git::git_checkout,
-            git::git_fetch,
-            git::git_pull,
-            git::git_push,
             git::git_watch,
         ])
         .build(tauri::generate_context!())
