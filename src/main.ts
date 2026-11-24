@@ -119,7 +119,7 @@ function folderBox(f: Folder) {
   );
   // VSCodium opens on the host, so only offer it in the app, not over web access.
   if (TAURI) head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VSCodium", () =>
-    invoke("open_in_codium", { path: f.path }).catch(errorToast)));
+    invoke("open_in_codium", { path: f.path })));
   head.prepend(dragHandle(box));
   head.append(button(createElement(X, { class: "icon" }), "Close", () => invoke("close_folder", { path: f.path })));
   box.dataset.path = f.path;

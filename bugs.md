@@ -25,7 +25,7 @@
 
 ## Medium
 
-2. **`src/main.ts:122`**: `.catch(errorToast)` is redundant because `button()` (`main.ts:43`) already runs `onClick().catch(errorToast)`. The inner catch swallows the error first, so the outer one never fires. Fix: `() => invoke("open_in_codium", { path: f.path })`.
+2. [x] **`src/main.ts:122`**: `.catch(errorToast)` is redundant because `button()` (`main.ts:43`) already runs `onClick().catch(errorToast)`. The inner catch swallows the error first, so the outer one never fires. Fix: `() => invoke("open_in_codium", { path: f.path })`.
 
 ## Low
 
