@@ -4,11 +4,13 @@ import { el } from "./dom";
 import { ACTIONS, type Action, combo, isModifier, keys, label, resetKeys, setKey, syncMenu } from "./keys";
 import { TAURI, invoke, openUrl } from "./transport";
 
-const DEFAULTS = { badgeDone: true, toasts: true, sound: true, sidebarRight: false, chatUrl: "https://chat1.mccormick.sh" };
+const DEFAULTS = { badgeDone: true, toasts: true, sound: true, sidebarRight: false, chatUrl: "https://chat.mccormick.sh" };
 type Key = keyof typeof DEFAULTS;
 type BoolKey = { [K in Key]: (typeof DEFAULTS)[K] extends boolean ? K : never }[Key];
 
 export const settings: typeof DEFAULTS = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") };
+// chat-app moved from chat1 to chat.mccormick.sh; a saved old default would load a dead host.
+if (settings.chatUrl === "https://chat1.mccormick.sh") settings.chatUrl = DEFAULTS.chatUrl;
 
 function set<K extends Key>(key: K, value: (typeof DEFAULTS)[K]) {
   settings[key] = value;

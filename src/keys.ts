@@ -10,6 +10,8 @@ export const ACTIONS = {
   nextPrompt: ["Recall later prompt", "ArrowDown"],
   thinking: ["Cycle thinking level", "Shift+Tab"],
   model: ["Choose model", "Cmd+KeyL"],
+  codeMode: ["Show Code", "Cmd+Digit1"],
+  chatMode: ["Show Chat", "Cmd+Digit2"],
   nextTab: ["Next tab (recent order)", "Ctrl+Tab"],
   prevTab: ["Previous tab (recent order)", "Ctrl+Shift+Tab"],
   terminal: ["Toggle terminal", "Ctrl+Backquote"],

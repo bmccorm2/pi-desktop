@@ -1,5 +1,4 @@
 // Dock badge (setting): counts sessions that finished while the window was unfocused, until it is focused again.
-// Otherwise shows "…" while any session is running.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { tabStates, type State } from "./chat";
 import { settings } from "./settings";
@@ -18,8 +17,7 @@ function update() {
   }
   for (const id of done) if (!now.has(id)) done.delete(id);
   prev = now;
-  const running = [...now.values()].includes("running");
-  const label = done.size ? String(done.size) : running ? "…" : undefined;
+  const label = done.size ? String(done.size) : undefined;
   if (label === shown) return;
   shown = label;
   win.setBadgeLabel(label).catch(console.warn);

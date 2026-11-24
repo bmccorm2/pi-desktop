@@ -1,6 +1,7 @@
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
 import { activeFile, activeTab, attachTabs, chatActive, closeSession, openSession, sessionStates, showLastChat, syncTitles, unreadFiles } from "./chat";
 import { el } from "./dom";
+import { matches } from "./keys";
 import { setChatMode } from "./chat-view";
 import { settings } from "./settings";
 import { errorToast } from "./toast";
@@ -116,6 +117,9 @@ function folderBox(f: Folder) {
     el("span", "folder-name", f.path.split("/").pop() || f.path),
     button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
   );
+  // VSCodium opens on the host, so only offer it in the app, not over web access.
+  if (TAURI) head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VSCodium", () =>
+    invoke("open_in_codium", { path: f.path }).catch(errorToast)));
   head.prepend(dragHandle(box));
   head.append(button(createElement(X, { class: "icon" }), "Close", () => invoke("close_folder", { path: f.path })));
   box.dataset.path = f.path;
@@ -260,6 +264,17 @@ document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => {
   b.prepend(createElement(b.dataset.mode === "chat" ? MessageSquare : Code, { class: "icon" }));
   b.addEventListener("click", () => setMode(b.dataset.mode!));
 });
+document.addEventListener(
+  "keydown",
+  (ev) => {
+    const m = matches(ev, "codeMode") ? "code" : matches(ev, "chatMode") ? "chat" : undefined;
+    if (!m || document.querySelector("dialog[open]")) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setMode(m);
+  },
+  true,
+);
 
 // Drag the sidebar's inner edge to resize; width persists. Double-click resets.
 const sidebar = document.querySelector<HTMLElement>("#sidebar")!;

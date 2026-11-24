@@ -103,15 +103,15 @@ mod tests {
 
     #[test]
     fn navigation_rule() {
-        let home = Url::parse("https://chat1.mccormick.sh").unwrap();
+        let home = Url::parse("https://chat.mccormick.sh").unwrap();
         let ok = |u: &str| allowed(Some(&home), &Url::parse(u).unwrap());
-        assert!(ok("https://chat1.mccormick.sh/c/123?x=1"));
+        assert!(ok("https://chat.mccormick.sh/c/123?x=1"));
         assert!(ok("https://team.cloudflareaccess.com/cdn-cgi/access/login"));
         assert!(ok("about:blank"));
-        assert!(!ok("http://chat1.mccormick.sh/")); // other scheme = other origin
-        assert!(!ok("https://chat1.mccormick.sh:8443/"));
+        assert!(!ok("http://chat.mccormick.sh/")); // other scheme = other origin
+        assert!(!ok("https://chat.mccormick.sh:8443/"));
         assert!(!ok("https://example.com/"));
         assert!(!ok("https://evilcloudflareaccess.com/"));
-        assert!(!allowed(None, &Url::parse("https://chat1.mccormick.sh").unwrap()));
+        assert!(!allowed(None, &Url::parse("https://chat.mccormick.sh").unwrap()));
     }
 }

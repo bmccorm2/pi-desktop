@@ -91,7 +91,8 @@ fn git_branch(cwd: String) -> Option<String> {
 }
 
 // Open `path` in VSCodium. GUI apps don't inherit the shell PATH, so on macOS go through `open -a`.
-#[tauri::command]
+// Waits for the launcher so a missing VSCodium (`open` exits 1) reaches the error toast; async keeps it off the main thread.
+#[tauri::command(async)]
 fn open_in_codium(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
@@ -99,7 +100,12 @@ fn open_in_codium(path: String) -> Result<(), String> {
     cmd.args(["-a", "VSCodium"]);
     #[cfg(not(target_os = "macos"))]
     let mut cmd = std::process::Command::new("codium");
-    cmd.arg(&path).spawn().map(drop).map_err(|e| format!("open VSCodium: {e}"))
+    let out = cmd.arg(&path).output().map_err(|e| format!("open VSCodium: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("open VSCodium: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
 }
 
 // A text file for the markdown preview (src/markdown.ts); `~/` expands to home. Desktop only.
@@ -134,7 +140,9 @@ fn list_md_files(dir: String) -> Result<Vec<String>, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+        // No injected link-click script: it calls IPC, which the chat view (chat_view.rs) lacks, so it
+        // swallowed target="_blank" clicks there. on_new_window handles those; chat.ts handles the main webview.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(sessions::Cache::default())
