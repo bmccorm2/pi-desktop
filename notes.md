@@ -9,3 +9,4 @@
 - A native child webview sits above all HTML: `src/chat-view.ts` hides it while any `dialog[open]` exists (MutationObserver on `open`), and re-sends bounds on `settings-changed` because "Sidebar on the right" moves `#main` without resizing it (ResizeObserver misses that).
 - `open_in_codium` (`lib.rs`) uses `output()`, not `spawn()`: `open -a X` exits 1 with "Unable to find application named 'X'" on stderr when the app is missing, and `spawn()` would hide that and leave a zombie. The command is `async` so the wait stays off the main thread.
 - `button()` in `main.ts` already wraps `onClick()` with `.catch(errorToast)`; pass the raw promise, don't add another catch.
+- Capture-phase shortcuts (skip while a `dialog[open]`, swallow the key) go through `onKey()` in `keys.ts`; don't hand-roll another keydown listener.

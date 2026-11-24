@@ -2,7 +2,7 @@
 import { ChevronDown, Cloud, Crosshair, GitBranch, RefreshCw, Tag, createElement } from "lucide";
 import { Tab, addView, allTabs, copy, currentTab, nextViewId, showTab } from "./chat";
 import { el } from "./dom";
-import { keys, label, matches } from "./keys";
+import { keys, label, onKey } from "./keys";
 import { pick } from "./picker";
 import { errorToast } from "./toast";
 import { invoke, listen } from "./transport";
@@ -326,13 +326,4 @@ document.addEventListener("tab-state", () => {
   updateBadge();
 });
 
-document.addEventListener(
-  "keydown",
-  (ev) => {
-    if (!matches(ev, "sourceControl") || document.querySelector("dialog[open]")) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    toggle();
-  },
-  true,
-);
+onKey("sourceControl", toggle);

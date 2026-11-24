@@ -3,7 +3,7 @@
 import { FileText, createElement } from "lucide";
 import { Tab, addView, allTabs, currentTab, nextViewId, renderMd, showTab } from "./chat";
 import { el } from "./dom";
-import { matches } from "./keys";
+import { onKey } from "./keys";
 import { errorToast } from "./toast";
 import { invoke } from "./transport";
 
@@ -102,15 +102,6 @@ async function cycle() {
 }
 barBtn.onclick = cycle;
 
-document.addEventListener(
-  "keydown",
-  (ev) => {
-    if (!matches(ev, "markdown") || document.querySelector("dialog[open]")) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    cycle();
-  },
-  true,
-);
+onKey("markdown", cycle);
 
 document.addEventListener("tab-state", () => barBtn.classList.toggle("on", currentTab() instanceof MdTab));

@@ -39,6 +39,21 @@ export const isModifier = (ev: KeyboardEvent) => ["Control", "Alt", "Shift", "Me
 
 export const matches = (ev: KeyboardEvent, a: Action) => !!keys[a] && combo(ev) === keys[a];
 
+/** Capture-phase shortcut: runs `fn` for the first matching action unless a dialog is open, and swallows the key. */
+export function onKey(a: Action | Action[], fn: (a: Action) => void) {
+  document.addEventListener(
+    "keydown",
+    (ev) => {
+      const hit = [a].flat().find((x) => matches(ev, x));
+      if (!hit || document.querySelector("dialog[open]")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      fn(hit);
+    },
+    true,
+  );
+}
+
 /** True while any non-Shift modifier of `a`'s combo is still held (ends a Ctrl+Tab cycle on release). */
 export function held(ev: KeyboardEvent, a: Action) {
   const k = keys[a];

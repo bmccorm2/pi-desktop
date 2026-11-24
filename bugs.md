@@ -29,7 +29,7 @@
 
 ## Low
 
-3. **`src/main.ts:267-277`**: This new keydown block copies the same capture-listener pattern a third time (match the key, skip if a dialog is open, then `preventDefault` + `stopPropagation`). The other two copies are `src/markdown.ts:105-114` and `src/git.ts:329-338`. Fix: add one helper in `keys.ts` and use it in all three places:
+3. [x] **`src/main.ts:267-277`**: This new keydown block copies the same capture-listener pattern a third time (match the key, skip if a dialog is open, then `preventDefault` + `stopPropagation`). The other two copies are `src/markdown.ts:105-114` and `src/git.ts:329-338`. Fix: add one helper in `keys.ts` and use it in all three places:
    ```ts
    export function onKey(a: Action | Action[], fn: (a: Action) => void) {
      document.addEventListener("keydown", (ev) => {

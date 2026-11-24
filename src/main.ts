@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
 import { activeFile, activeTab, attachTabs, chatActive, closeSession, openSession, sessionStates, showLastChat, syncTitles, unreadFiles } from "./chat";
 import { el } from "./dom";
-import { matches } from "./keys";
+import { onKey } from "./keys";
 import { setChatMode } from "./chat-view";
 import { settings } from "./settings";
 import { errorToast } from "./toast";
@@ -264,17 +264,7 @@ document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => {
   b.prepend(createElement(b.dataset.mode === "chat" ? MessageSquare : Code, { class: "icon" }));
   b.addEventListener("click", () => setMode(b.dataset.mode!));
 });
-document.addEventListener(
-  "keydown",
-  (ev) => {
-    const m = matches(ev, "codeMode") ? "code" : matches(ev, "chatMode") ? "chat" : undefined;
-    if (!m || document.querySelector("dialog[open]")) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    setMode(m);
-  },
-  true,
-);
+onKey(["codeMode", "chatMode"], (a) => setMode(a === "codeMode" ? "code" : "chat"));
 
 // Drag the sidebar's inner edge to resize; width persists. Double-click resets.
 const sidebar = document.querySelector<HTMLElement>("#sidebar")!;
