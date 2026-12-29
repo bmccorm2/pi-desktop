@@ -1,5 +1,5 @@
 // Toasts (setting) when a session finishes or needs input: a native notification while the window is
-// unfocused or in Chat mode, an in-app toast while another tab is active. Clicking one focuses that tab.
+// unfocused, an in-app toast while another tab is active. Clicking one focuses that tab.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
