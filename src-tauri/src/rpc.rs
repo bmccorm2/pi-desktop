@@ -221,17 +221,11 @@ impl Rpc {
 // `session` is a session file path or id to resume; omit for a new session.
 #[tauri::command]
 pub async fn rpc_spawn(
-    app: tauri::AppHandle,
     rpc: tauri::State<'_, Rpc>,
     cwd: String,
     session: Option<String>,
 ) -> Result<u64, String> {
-    let mut args: Vec<String> = session.into_iter().flat_map(|s| ["--session".into(), s]).collect();
-    // Chats live in the app data `chat` folder and run without tools.
-    if cwd.trim_end_matches('/') == crate::sessions::chat_dir(&app) {
-        std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
-        args.push("--no-tools".into());
-    }
+    let args: Vec<String> = session.into_iter().flat_map(|s| ["--session".into(), s]).collect();
     login_path(); // first call runs the login shell; keep it off the main thread
     rpc.spawn(&cwd, &args)
 }
@@ -246,7 +240,7 @@ pub fn rpc_kill(rpc: tauri::State<'_, Rpc>, tab: u64) {
     rpc.kill(tab)
 }
 
-// Running tabs, so another window (a browser) can attach to them.
+// Running tabs, so the page can reattach to them after a reload.
 #[tauri::command]
 pub fn rpc_tabs(rpc: tauri::State<'_, Rpc>) -> Vec<Value> {
     rpc.list().into_iter().map(|(tab, cwd)| json!({ "tab": tab, "cwd": cwd })).collect()

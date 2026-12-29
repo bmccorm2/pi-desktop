@@ -1,6 +1,7 @@
 // Rebindable keyboard shortcuts (localStorage `keys`). A combo is "Ctrl+Alt+Shift+Cmd+<KeyboardEvent.code>"
 // (modifiers in that order), which is also a valid Tauri menu accelerator.
-import { TAURI, invoke, listen } from "./transport";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export const ACTIONS = {
   send: ["Send prompt (steers while running)", "Enter"],
@@ -12,6 +13,9 @@ export const ACTIONS = {
   model: ["Choose model", "Cmd+KeyL"],
   nextTab: ["Next tab (recent order)", "Ctrl+Tab"],
   prevTab: ["Previous tab (recent order)", "Ctrl+Shift+Tab"],
+  terminal: ["Toggle terminal", "Ctrl+Backquote"],
+  sourceControl: ["Toggle git graph", "Ctrl+Shift+KeyG"],
+  markdown: ["Preview .md files (again for the next one)", "Cmd+KeyM"],
   "new-thread": ["New thread", "Cmd+KeyN"],
   "close-tab": ["Close tab", "Cmd+KeyW"],
   "archive-thread": ["Archive thread and close tab", "Cmd+KeyX"],
@@ -34,6 +38,21 @@ export const isModifier = (ev: KeyboardEvent) => ["Control", "Alt", "Shift", "Me
 
 export const matches = (ev: KeyboardEvent, a: Action) => !!keys[a] && combo(ev) === keys[a];
 
+/** Capture-phase shortcut: runs `fn` for the first matching action unless a dialog is open, and swallows the key. */
+export function onKey(a: Action | Action[], fn: (a: Action) => void) {
+  document.addEventListener(
+    "keydown",
+    (ev) => {
+      const hit = [a].flat().find((x) => matches(ev, x));
+      if (!hit || document.querySelector("dialog[open]")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      fn(hit);
+    },
+    true,
+  );
+}
+
 /** True while any non-Shift modifier of `a`'s combo is still held (ends a Ctrl+Tab cycle on release). */
 export function held(ev: KeyboardEvent, a: Action) {
   const k = keys[a];
@@ -41,7 +60,7 @@ export function held(ev: KeyboardEvent, a: Action) {
 }
 
 const SYM: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Cmd: "⌘" };
-const KEY: Record<string, string> = { Enter: "↩", Escape: "Esc", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Backspace: "⌫" };
+const KEY: Record<string, string> = { Enter: "↩", Escape: "Esc", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Backspace: "⌫", Backquote: "`" };
 export function label(c: string) {
   if (!c) return "—";
   const parts = c.split("+");
@@ -51,7 +70,6 @@ export function label(c: string) {
 
 /** Pushes menu shortcuts to the native menu; `off` clears them (while recording a new combo). */
 export function syncMenu(off = false) {
-  if (!TAURI) return; // no native menu in a browser; chat.ts handles these keys
   for (const id of MENU) invoke("set_accelerator", { id, accel: off ? null : keys[id] || null }).catch(console.warn);
 }
 
@@ -86,7 +104,7 @@ const MAC_MORE: Record<number, string> = {
   76: "Enter", 115: "Home", 116: "PageUp", 117: "Delete", 119: "End", 121: "PageDown",
   123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp",
 };
-if (TAURI && navigator.platform.startsWith("Mac")) {
+if (navigator.platform.startsWith("Mac")) {
   window.addEventListener("keydown", (ev) => ev.isTrusted && ev.metaKey && ev.stopImmediatePropagation(), true);
   listen<[number, boolean, boolean, boolean]>("cmd-key", ({ payload: [kc, shiftKey, altKey, ctrlKey] }) => {
     const code = MAC_MORE[kc] ?? MAC_CODES[kc];

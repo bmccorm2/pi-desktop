@@ -1,21 +1,36 @@
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Code, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
-import { activeFile, activeTab, attachTabs, closeSession, openSession, sessionStates, syncTitles, unreadFiles } from "./chat";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, CodeXml, FolderClosed, FolderOpen, Menu, MessageSquare, Plus, SquarePen, Terminal, X, createElement } from "lucide";
+import { activeFile, attachTabs, chatActive, closeSession, openSession, sessionStates, showLastChat, syncTitles, unreadFiles } from "./chat";
 import { el } from "./dom";
-import "./settings";
 import { errorToast } from "./toast";
 import "./tooltip";
-import { TAURI, invoke, listen, pickFolder } from "./transport";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import "./badge";
 
-if (TAURI) import("./badge"); // the Dock badge; a browser has none
+// Activity-bar icons stack in load order: chat, terminal, Source Control, markdown.
+{
+  // Chat icon: back to the last thread from a Source Control / preview tab.
+  const b = el("button", "icon-btn");
+  b.type = "button";
+  b.title = "Chat";
+  b.append(createElement(MessageSquare, { class: "icon" }));
+  b.onclick = () => showLastChat() || errorToast("No thread open.");
+  document.querySelector("#activity-bar")!.append(b);
+  document.addEventListener("tab-state", () => b.classList.toggle("on", chatActive()));
+}
+import("./terminal").then(() => import("./git")).then(() => import("./markdown"));
+
+declare const __BUILD__: string; // set by vite.config.ts
+document.querySelector("#build-stamp")!.textContent = __BUILD__;
 
 interface Session { id: string; file: string; cwd: string; title: string; modified: number; named: boolean }
 interface SessionList { recent: Session[]; archived: Session[] }
 interface Folder extends SessionList { path: string }
-interface Snapshot { folders: Folder[]; chats: SessionList; chat_dir: string }
+interface Snapshot { folders: Folder[] }
 
 const foldersEl = document.querySelector<HTMLElement>("#folders")!;
 const openBtn = document.querySelector<HTMLElement>("#open-folder")!;
-const newChatBtn = document.querySelector<HTMLElement>("#new-chat")!;
 
 // Config changes refresh via the backend's `sessions-changed`, so no refresh here.
 function button(label: string | Node, title: string, onClick: () => Promise<unknown>) {
@@ -38,9 +53,8 @@ function ago(ms: number) {
 }
 
 const collapsed = new Set<string>(JSON.parse(localStorage.getItem("collapsed") ?? "[]"));
-const showArchived = new Set<string>(); // folder paths (or chat dir) with Archived expanded
+const showArchived = new Set<string>(); // folder paths with Archived expanded
 let last: Snapshot | undefined;
-let mode = localStorage.getItem("mode") === "chat" ? "chat" : "code";
 
 function sessionRow(s: Session, archived: boolean) {
   const row = el("div", archived ? "session archived" : "session");
@@ -100,9 +114,7 @@ function folderBox(f: Folder) {
     el("span", "folder-name", f.path.split("/").pop() || f.path),
     button(createElement(SquarePen, { class: "icon" }), "New session", () => openSession(f.path)),
   );
-  // VSCodium opens on the host, so only offer it in the app, not over web access.
-  if (TAURI) head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VSCodium", () =>
-    invoke("open_in_codium", { path: f.path })));
+  head.append(button(createElement(CodeXml, { class: "icon" }), "Open in VSCodium", () => invoke("open_in_codium", { path: f.path })));
   head.prepend(dragHandle(box));
   head.append(button(createElement(X, { class: "icon" }), "Close", () => invoke("close_folder", { path: f.path })));
   box.dataset.path = f.path;
@@ -152,21 +164,14 @@ function dragHandle(box: HTMLElement) {
 
 function render(snap: Snapshot) {
   last = snap;
-  document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
-  openBtn.hidden = mode !== "code";
-  newChatBtn.hidden = mode !== "chat";
-  if (mode === "chat") {
-    const box = el("section", "folder chats");
-    box.append(...sessionRows(snap.chat_dir, snap.chats, "No chats"));
-    foldersEl.replaceChildren(box);
-  } else foldersEl.replaceChildren(...snap.folders.map(folderBox));
+  foldersEl.replaceChildren(...snap.folders.map(folderBox));
   applyStates();
   summarize(snap);
 }
 
 // Generate AI titles in the background for recent sessions that changed (named ones keep their name).
 const summarized = new Map<string, number>(); // file -> modified when last asked
-const allRecent = (snap: Snapshot) => [...snap.folders.flatMap((f) => f.recent), ...snap.chats.recent];
+const allRecent = (snap: Snapshot) => snap.folders.flatMap((f) => f.recent);
 function summarize(snap: Snapshot) {
   for (const s of allRecent(snap)) {
     if (s.named || summarized.get(s.file) === s.modified) continue;
@@ -192,22 +197,12 @@ function applyStates() {
 }
 document.addEventListener("tab-state", applyStates);
 
-// Switching to a tab shows its sidebar section (Chat for the chat dir, else Code).
-let lastTab: number | undefined;
-function followTab() {
-  const t = activeTab();
-  if (!t || t.id === lastTab || !last) return;
-  lastTab = t.id;
-  setMode(t.cwd.replace(/\/+$/, "") === last.chat_dir ? "chat" : "code");
-}
-document.addEventListener("tab-state", followTab);
-
-function setMode(m: string) {
-  if (m === mode) return;
-  mode = m;
-  localStorage.setItem("mode", mode);
+// Opening or switching to a thread expands its folder; it can still be collapsed by hand afterwards.
+document.addEventListener("thread-opened", (e) => {
+  if (!collapsed.delete((e as CustomEvent<string>).detail)) return;
+  localStorage.setItem("collapsed", JSON.stringify([...collapsed]));
   if (last) render(last);
-}
+});
 
 function showError(e: unknown) {
   console.error(e);
@@ -222,7 +217,6 @@ async function refresh() {
   pending = true;
   try {
     render(await invoke<Snapshot>("list_folders"));
-    followTab(); // tabs restored before the first snapshot
   } catch (e) {
     showError(e);
   } finally {
@@ -237,18 +231,10 @@ async function refresh() {
 document.querySelector(".sidebar-brand")!.prepend(createElement(Terminal, { class: "icon" }));
 openBtn.append(createElement(Plus, { class: "icon" }));
 openBtn.addEventListener("click", async () => {
-  const path = await pickFolder().catch(showError);
+  const path = await open({ directory: true }).catch(showError);
   if (!path) return;
   // Open the folder, then a new session in it.
   await invoke<string>("open_folder", { path }).then((p) => openSession(p)).catch(showError);
-});
-
-newChatBtn.append(createElement(SquarePen, { class: "icon" }));
-newChatBtn.addEventListener("click", () => last && openSession(last.chat_dir).catch(showError));
-
-document.querySelectorAll<HTMLElement>(".mode-switch button").forEach((b) => {
-  b.prepend(createElement(b.dataset.mode === "chat" ? MessageSquare : Code, { class: "icon" }));
-  b.addEventListener("click", () => setMode(b.dataset.mode!));
 });
 
 // Drag the sidebar's inner edge to resize; width persists. Double-click resets.
@@ -275,18 +261,6 @@ resizer.addEventListener("dblclick", () => {
   sidebar.style.width = "";
   localStorage.removeItem("sidebarWidth");
 });
-
-// Narrow screens (phones): the sidebar is a drawer opened from the top bar; opening a thread closes it.
-const navBtn = document.querySelector<HTMLElement>("#nav-btn")!;
-navBtn.append(createElement(Menu, { class: "icon" }));
-const setNav = (open: boolean) => document.body.classList.toggle("nav-open", open);
-navBtn.onclick = () => setNav(!document.body.classList.contains("nav-open"));
-document.querySelector<HTMLElement>("#nav-backdrop")!.onclick = () => setNav(false);
-sidebar.addEventListener("click", (e) => {
-  const t = e.target as Element;
-  if (t.closest(".row-action")) return; // archive/restore stays in the drawer
-  if (t.closest(".session[data-file], #new-chat, [title='New session']")) setNav(false);
-}, true); // capture: row buttons stop propagation
 
 listen("sessions-changed", refresh);
 refresh();

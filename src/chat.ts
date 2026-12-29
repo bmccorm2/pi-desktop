@@ -1,13 +1,14 @@
 // Chat tabs: one `pi --mode rpc` process per tab, prompt input, streamed output.
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
-import { ArrowUp, Check, Copy, createElement, Info, Square } from "lucide";
+import { Check, Copy, createElement, Eye, Info } from "lucide";
 import { marked } from "marked";
 import { el, plain } from "./dom";
 import { held, matches } from "./keys";
 import { pick } from "./picker";
 import { openSettings } from "./settings";
-import { TAURI, invoke, listen, openUrl } from "./transport";
 
 // pi's wire records are loosely typed; see pi docs json.md / message-types.md.
 type Msg = any;
@@ -16,10 +17,10 @@ const tabsEl = document.querySelector<HTMLElement>("#tabs")!;
 const contentEl = document.querySelector<HTMLElement>("#tab-content")!;
 const emptyEl = contentEl.querySelector<HTMLElement>(".empty")!;
 
-const tabs = new Map<number, ChatTab>();
-let active: ChatTab | undefined;
-let mru: ChatTab[] = []; // most recently activated first
-let cycle: { list: ChatTab[]; i: number } | undefined; // Ctrl+Tab in progress
+const tabs = new Map<number, Tab>();
+let active: Tab | undefined;
+let mru: Tab[] = []; // most recently activated first
+let cycle: { list: Tab[]; i: number } | undefined; // Ctrl+Tab in progress
 
 // ---------- markdown ----------
 
@@ -34,17 +35,22 @@ function flushMd() {
   lastFlush = performance.now();
   const touched = new Set<ChatTab>();
   for (const [div, [text, tab]] of dirty) {
-    div.innerHTML = DOMPurify.sanitize(marked.parse(text, { async: false }), { FORBID_TAGS: ["img"] });
-    // Wrap code blocks so the copy button stays put when the code scrolls sideways.
-    div.querySelectorAll("pre").forEach((pre) => {
-      const wrap = el("div", "code-block");
-      pre.replaceWith(wrap);
-      wrap.append(pre, copyBtn(pre.textContent ?? "", "Copy code"));
-    });
+    renderMd(div, text);
     touched.add(tab);
   }
   dirty.clear();
   touched.forEach((t) => t.stick());
+}
+
+/** Renders sanitized markdown into `div` (images dropped; code blocks get a copy button). */
+export function renderMd(div: HTMLElement, text: string) {
+  div.innerHTML = DOMPurify.sanitize(marked.parse(text, { async: false }), { FORBID_TAGS: ["img"] });
+  // Wrap code blocks so the copy button stays put when the code scrolls sideways.
+  div.querySelectorAll("pre").forEach((pre) => {
+    const wrap = el("div", "code-block");
+    pre.replaceWith(wrap);
+    wrap.append(pre, copyBtn(pre.textContent ?? "", "Copy code"));
+  });
 }
 
 // Links open in the system browser, never in the webview.
@@ -102,10 +108,10 @@ const dataUrl = (im: Image) => `data:${im.mimeType};base64,${im.data}`;
 // Brief "Copied" toast in the top-right corner of the active chat log.
 let copyToast: HTMLElement | undefined;
 let copyTimer = 0;
-function copy(text: string) {
+export function copy(text: string) {
   return navigator.clipboard.writeText(text).then(() => {
     copyToast ??= document.body.appendChild(el("div", "copy-toast", "Copied to clipboard"));
-    const r = active?.log.getBoundingClientRect();
+    const r = (active instanceof ChatTab ? active.log : active?.pane)?.getBoundingClientRect();
     copyToast.style.top = `${(r?.top ?? 0) + 12}px`;
     copyToast.style.right = `${innerWidth - (r?.right ?? innerWidth) + 16}px`;
     copyToast.hidden = false;
@@ -207,11 +213,6 @@ export function activeFile() {
   return active?.file;
 }
 
-/** Id and cwd of the active tab, if any. */
-export function activeTab() {
-  return active && { id: active.id, cwd: active.cwd };
-}
-
 /** Live state of each open tab, keyed by tab id (includes tabs with no file yet). */
 export function tabStates() {
   return new Map([...tabs].map(([id, t]) => [id, t.state]));
@@ -231,13 +232,90 @@ export function syncTitles(titles: Map<string, string>) {
   }
 }
 
+/** Shows tab `id` (from a toast or notification click). */
 export function focusTab(id: number) {
   const t = tabs.get(id);
-  if (t) activate(t);
+  if (!t) return;
+  activate(t);
 }
 
-class ChatTab {
-  file?: string;
+/** A tab in the tab bar with a pane in #tab-content. ChatTab runs pi; other views (git.ts) extend this directly. */
+export class Tab {
+  file?: string; // session file (chat tabs)
+  unread = false; // finished while not on screen; cleared when the tab is viewed
+  btn = el("div", "tab");
+  label = el("span", "tab-label");
+  status = el("span", "status");
+  pane = el("div", "pane");
+
+  constructor(public id: number, public cwd: string, title: string) {
+    this.label.textContent = title;
+    this.btn.title = cwd;
+    const close = el("button", "icon-btn tab-close", "×");
+    close.title = "Close tab";
+    close.onclick = (ev) => {
+      ev.stopPropagation();
+      this.close();
+    };
+    this.btn.append(this.status, this.label, close);
+    this.btn.onclick = () => activate(this);
+  }
+
+  get state(): State {
+    return "idle";
+  }
+
+  setUnread(u: boolean) {
+    if (this.unread === u) return;
+    this.unread = u;
+    this.btn.classList.toggle("unread", u);
+    stateChanged();
+  }
+
+  /** Called when the tab becomes active. */
+  shown() {}
+
+  close() {
+    tabs.delete(this.id);
+    mru = mru.filter((t) => t !== this);
+    cycle = undefined;
+    switcher.remove();
+    stateChanged();
+    this.btn.remove();
+    this.pane.remove();
+    if (active === this) activate(mru[0]);
+  }
+}
+
+/** Adds a non-chat tab (negative id; see nextViewId) and shows it. */
+export function addView(tab: Tab) {
+  tabs.set(tab.id, tab);
+  tabsEl.append(tab.btn);
+  contentEl.append(tab.pane);
+  activate(tab);
+}
+
+let viewIds = 0;
+export const nextViewId = () => --viewIds; // pi tabs use the backend's positive ids
+
+/** Open tabs (any kind). */
+export const allTabs = () => [...tabs.values()];
+
+/** The active tab object itself (any kind). */
+export const currentTab = () => active;
+
+export { activate as showTab };
+
+/** Shows the most recently used chat tab; false if none is open. */
+export function showLastChat() {
+  const t = mru.find((t) => t instanceof ChatTab);
+  if (t) activate(t);
+  return !!t;
+}
+
+export const chatActive = () => active instanceof ChatTab;
+
+class ChatTab extends Tab {
   sessionId?: string;
   history: string[] = []; // user prompts, for Up/Down recall
   histIdx = 0; // == history.length when not recalling
@@ -245,7 +323,6 @@ class ChatTab {
   images: Image[] = []; // pasted, sent with the next prompt
   pastes = new Map<string, string>(); // marker shown in the prompt -> long pasted text it stands for
   running = false;
-  unread = false; // finished while not on screen; cleared when the tab is viewed
   exited = false;
   dialogs = new Set<string>(); // unanswered dialog request ids
   queue?: Msg[]; // events held while history loads (see load)
@@ -262,10 +339,6 @@ class ChatTab {
   hintList: Cmd[] = []; // shown while typing `/name`
   hintSel = 0;
 
-  btn = el("div", "tab");
-  label = el("span", "tab-label");
-  status = el("span", "status");
-  pane = el("div", "pane");
   log = el("div", "log");
   inner = el("div", "log-inner");
   // Pending steer/follow-up messages, pinned below the log until pi delivers them.
@@ -282,18 +355,9 @@ class ChatTab {
   fTimer = el("span", "footer-timer"); // run time; keeps the last value after the run
   timer?: number;
 
-  constructor(public id: number, public cwd: string, title: string) {
-    this.label.textContent = title;
-    this.btn.title = cwd;
-    const close = el("button", "icon-btn tab-close", "×");
-    close.title = "Close tab";
-    close.onclick = (ev) => {
-      ev.stopPropagation();
-      this.close();
-    };
-    this.btn.append(this.status, this.label, close);
+  constructor(id: number, cwd: string, title: string) {
+    super(id, cwd, title);
     this.updateState();
-    this.btn.onclick = () => activate(this);
 
     this.log.append(this.inner, this.queued);
     // Content grows asynchronously (markdown, images, tool output); keep pinned to the bottom while following.
@@ -327,6 +391,7 @@ class ChatTab {
       }
     };
     this.input.oninput = () => {
+      this.fit();
       this.histIdx = this.history.length;
       this.updateHints();
     };
@@ -336,20 +401,7 @@ class ChatTab {
     this.attach.hidden = this.summary.hidden = true;
     const composer = el("div", "composer");
     const box = el("div", "prompt-box"); // pasted images sit inside the box, above the text
-    // Send and Stop buttons for phones (no Enter/Esc keys to rely on); CSS shows them only on narrow screens.
-    const actions = el("div", "prompt-actions");
-    const action = (cls: string, title: string, icon: typeof Square, run: () => void) => {
-      const b = el("button", `icon-btn ${cls}`);
-      b.type = "button";
-      b.title = title;
-      b.append(createElement(icon, { class: "icon" }));
-      b.onpointerdown = (ev) => ev.preventDefault(); // keep the prompt focused, so the keyboard stays up
-      b.onclick = run;
-      actions.append(b);
-    };
-    action("stop-btn", "Stop", Square, () => this.abort());
-    action("send-btn", "Send", ArrowUp, () => this.send());
-    box.append(this.attach, this.input, actions);
+    box.append(this.attach, this.input);
     box.onclick = (ev) => {
       if (ev.target === box) this.input.focus();
     };
@@ -368,9 +420,8 @@ class ChatTab {
     try {
       const stats = await this.rpc({ type: "get_session_stats" });
       const pct = stats.contextUsage?.percent;
-      // Token counts are hidden on phones (CSS).
       this.fStats.replaceChildren(
-        el("span", "stats-tokens", `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}  `),
+        `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}  `,
         `CTX ${pct == null ? "?" : Math.round(pct)}%  $${+(stats.cost ?? 0).toFixed(1)}`,
       );
     } catch (e) {
@@ -383,13 +434,9 @@ class ChatTab {
     this.showCwd(branch || null);
   }
 
-  // Desktop shows the full path; phones (CSS) show only the last folder.
   showCwd(branch: string | null) {
     const dir = this.cwd.replace(/^\/Users\/[^/]+/, "~");
-    const leaf = dir.split("/").filter(Boolean).pop() ?? dir;
-    const b = branch ? ` (${branch})` : "";
-    this.fCwd.title = dir + b;
-    this.fCwd.replaceChildren(el("span", "cwd-full", dir), el("span", "cwd-leaf", leaf), b);
+    this.fCwd.title = this.fCwd.textContent = dir + (branch ? ` (${branch})` : "");
   }
 
   // `st` is a get_state result.
@@ -400,12 +447,7 @@ class ChatTab {
       this.fModel.textContent = "no model";
       return;
     }
-    // Provider and thinking level are hidden on phones (CSS).
-    this.fModel.replaceChildren(
-      el("span", "model-extra", `(${st.model.provider}) `),
-      st.model.id,
-      el("span", "model-extra", st.model.reasoning ? ` think:${st.thinkingLevel}` : ""),
-    );
+    this.fModel.textContent = `(${st.model.provider}) ${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}`;
   }
 
   refreshModel() {
@@ -420,7 +462,7 @@ class ChatTab {
     if (i < 0 || i > this.history.length) return false;
     if (this.histIdx === this.history.length) this.draft = value;
     this.histIdx = i;
-    this.input.value = i === this.history.length ? this.draft : this.history[i];
+    this.setInput(i === this.history.length ? this.draft : this.history[i]);
     this.input.setSelectionRange(this.input.value.length, this.input.value.length);
     return true;
   }
@@ -495,11 +537,10 @@ class ChatTab {
     return this.dialogs.size ? "needs-input" : this.running ? "running" : "idle";
   }
 
-  setUnread(u: boolean) {
-    if (this.unread === u) return;
-    this.unread = u;
-    this.btn.classList.toggle("unread", u);
-    stateChanged();
+  shown() {
+    this.follow = true;
+    this.stick();
+    this.input.focus();
   }
 
   updateState() {
@@ -527,6 +568,18 @@ class ChatTab {
     this.updateState();
   }
 
+  setInput(value: string) {
+    this.input.value = value;
+    this.fit();
+  }
+
+  /** Grows the prompt with its text; CSS max-height caps it (then it scrolls). */
+  fit() {
+    const ta = this.input;
+    ta.style.height = "auto";
+    ta.style.height = `${ta.scrollHeight + ta.offsetHeight - ta.clientHeight}px`;
+  }
+
   // While a run is going, Enter steers and Opt+Q (`queue`) waits for the run to finish.
   async send(queue = false) {
     const raw = this.input.value;
@@ -538,7 +591,7 @@ class ChatTab {
     const [, name, arg = ""] = /^\/(\S+)\s*([\s\S]*)$/.exec(message) ?? [];
     this.showHints([]);
     if (name && (BUILTIN.has(name) || (TUI_ONLY.has(name) && !this.extCommands.has(name)))) {
-      this.input.value = "";
+      this.setInput("");
       this.pastes.clear();
       this.remember(message);
       return this.command(name, arg.trim());
@@ -551,7 +604,7 @@ class ChatTab {
     }
     const behavior = this.running ? (queue ? "followUp" : "steer") : undefined;
     this.follow = true;
-    this.input.value = "";
+    this.setInput("");
     this.setImages([]);
     try {
       await this.rpc({
@@ -564,7 +617,7 @@ class ChatTab {
       this.pastes.clear();
     } catch (e) {
       this.note(String(e), "error");
-      this.input.value = raw;
+      this.setInput(raw);
       this.setImages(saved);
     }
     this.stick();
@@ -572,7 +625,7 @@ class ChatTab {
 
   async bash(command: string, excludeFromContext: boolean) {
     if (this.bashOut) return this.note("A shell command is already running (Esc stops it)", "error");
-    this.input.value = "";
+    this.setInput("");
     this.remember(`${excludeFromContext ? "!!" : "!"}${command}`);
     this.follow = true;
     const card = this.bashCard(command, "");
@@ -707,7 +760,7 @@ class ChatTab {
   }
 
   complete(c: Cmd) {
-    this.input.value = `/${c.name} `;
+    this.setInput(`/${c.name} `);
     this.showHints([]);
     this.input.focus();
   }
@@ -859,7 +912,7 @@ class ChatTab {
           link.type = "button";
           link.title = "Show in Finder";
           link.onclick = () => revealItemInDir(path).catch((e) => this.note(String(e), "error"));
-          n.append("Exported to ", TAURI ? link : path);
+          n.append("Exported to ", link);
           this.inner.append(n);
           break;
         }
@@ -877,14 +930,7 @@ class ChatTab {
   close() {
     invoke("rpc_kill", { tab: this.id }).catch(console.error);
     clearInterval(this.timer);
-    tabs.delete(this.id);
-    mru = mru.filter((t) => t !== this);
-    cycle = undefined;
-    switcher.remove();
-    stateChanged();
-    this.btn.remove();
-    this.pane.remove();
-    if (active === this) activate(mru[0]);
+    super.close();
   }
 
   // Hides the thread from its recent list, then closes the tab.
@@ -921,6 +967,20 @@ class ChatTab {
     a.textContent = argSummary(args);
     a.title = JSON.stringify(args ?? {}, null, 2);
     card.querySelector(".tool-in")!.textContent = clip(argDetail(args));
+    // Markdown files get a Preview button (src/markdown.ts listens).
+    const p = args?.path ?? args?.file_path;
+    if (typeof p === "string" && /\.(md|markdown)$/i.test(p) && !card.querySelector(".tool-preview")) {
+      const path = /^[/~]/.test(p) ? p : `${this.cwd}/${p.replace(/^\.\//, "")}`;
+      const b = el("button", "icon-btn tool-preview");
+      b.type = "button";
+      b.title = "Preview markdown";
+      b.append(createElement(Eye, { class: "icon" }));
+      b.onclick = (ev) => {
+        ev.preventDefault(); // don't toggle the card
+        document.dispatchEvent(new CustomEvent("open-markdown", { detail: path }));
+      };
+      card.querySelector(".tool-head")!.append(b);
+    }
     return card;
   }
 
@@ -1180,7 +1240,7 @@ class ChatTab {
 // ---------- tab management ----------
 
 // `track` = false while Ctrl+Tab cycles, so MRU order holds until Ctrl is released.
-function activate(tab?: ChatTab, track = true) {
+function activate(tab?: Tab, track = true) {
   active = tab;
   if (tab && track) mru = [tab, ...mru.filter((t) => t !== tab)];
   for (const t of tabs.values()) {
@@ -1190,12 +1250,8 @@ function activate(tab?: ChatTab, track = true) {
   emptyEl.hidden = !!tab;
   tab?.setUnread(false);
   stateChanged(); // the sidebar highlights the active thread
-  if (tab) {
-    tab.follow = true;
-    tab.stick();
-  }
-  // Touch devices: focusing would pop the on-screen keyboard on every tab switch.
-  if (!matchMedia("(pointer: coarse)").matches) tab?.input.focus();
+  if (track && tab instanceof ChatTab) threadOpened(tab.cwd);
+  tab?.shown();
 }
 
 // The active tab finished while the window was in the background: seen once the window is focused.
@@ -1213,9 +1269,12 @@ let spawning = 0;
 
 function deliver(id: number, msg: Msg) {
   const t = tabs.get(id);
-  if (t?.queue) t.queue.push(msg);
-  else if (t) t.onEvent(msg);
-  else if (spawning) (early.get(id) ?? early.set(id, []).get(id)!).push(msg);
+  if (!(t instanceof ChatTab)) {
+    if (!t && spawning) (early.get(id) ?? early.set(id, []).get(id)!).push(msg);
+    return;
+  }
+  if (t.queue) t.queue.push(msg);
+  else t.onEvent(msg);
 }
 
 // The caller must register the tab (with `queue`) before its next await.
@@ -1229,12 +1288,16 @@ async function spawn(cwd: string, session?: string) {
   }
 }
 
+// Tells the sidebar to expand the thread's folder.
+const threadOpened = (cwd: string) => document.dispatchEvent(new CustomEvent("thread-opened", { detail: cwd }));
+
 function addTab(id: number, cwd: string, title: string, queue: Msg[]) {
   const tab = new ChatTab(id, cwd, title);
   tab.queue = queue;
   tabs.set(id, tab);
   tabsEl.append(tab.btn);
   contentEl.append(tab.pane);
+  threadOpened(cwd);
   return tab;
 }
 
@@ -1260,7 +1323,7 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
   return run;
 }
 
-/** Shows the tabs already running in the backend: opened in the app while this is a browser, or before a reload. */
+/** Shows the tabs already running in the backend (opened before a reload). */
 export async function attachTabs() {
   const list = await invoke<{ tab: number; cwd: string }[]>("rpc_tabs");
   for (const { tab: id, cwd } of list) {
@@ -1274,10 +1337,14 @@ export async function attachTabs() {
 
 // Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+X archive and close,
 // Cmd+L pick a model.
-listen("new-thread", () => active && openSession(active.cwd).catch(console.error));
+function newThread() {
+  if (active) openSession(active.cwd).catch(console.error);
+}
+listen("new-thread", newThread);
 listen("close-tab", () => active?.close());
-listen("archive-thread", () => active?.archive());
-listen("model", () => !document.querySelector("dialog[open]") && active?.pickModel());
+const chat = () => (active instanceof ChatTab ? active : undefined);
+listen("archive-thread", () => (chat() ? chat()!.archive() : active?.close()));
+listen("model", () => !document.querySelector("dialog[open]") && chat()?.pickModel());
 
 // Ctrl+W closes the tab; next/prev tab (Ctrl+Tab / Ctrl+Shift+Tab) cycle tabs in MRU order; Cmd+L picks a model.
 // Not while a modal (Settings, picker) is open: Settings may be recording a shortcut.
@@ -1296,15 +1363,6 @@ document.addEventListener(
       cycle.i = (cycle.i + (matches(ev, "prevTab") ? n - 1 : 1)) % n;
       activate(cycle.list[cycle.i], false);
       showSwitcher();
-    } else if (!TAURI && matches(ev, "model")) {
-      ev.preventDefault();
-      active?.pickModel();
-    } else if (!TAURI && (matches(ev, "new-thread") || matches(ev, "close-tab") || matches(ev, "archive-thread"))) {
-      // Native menu items in the app; the browser may keep some combos (Cmd+W, Cmd+N) for itself.
-      ev.preventDefault();
-      if (matches(ev, "new-thread")) active && openSession(active.cwd).catch(console.error);
-      else if (matches(ev, "close-tab")) active?.close();
-      else active?.archive();
     }
   },
   true,
@@ -1341,6 +1399,6 @@ listen<{ tab: number; msg: Msg }>("rpc", ({ payload: { tab, msg } }) => deliver(
 listen<{ tab: number; line: string }>("rpc-stderr", ({ payload: { tab, line } }) => {
   console.warn(`[tab ${tab}]`, line);
   const t = tabs.get(tab);
-  if (t) t.stderr = [...t.stderr.slice(-30), line];
+  if (t instanceof ChatTab) t.stderr = [...t.stderr.slice(-30), line];
 });
 listen<{ tab: number; code: number | null }>("rpc-exit", ({ payload: { tab, code } }) => deliver(tab, { type: "process_exit", code }));

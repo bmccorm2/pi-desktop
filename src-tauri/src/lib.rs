@@ -1,8 +1,9 @@
+mod git;
 mod notify;
+mod pty;
 mod rpc;
 mod sessions;
 mod summary;
-mod web;
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{Emitter, Manager};
@@ -27,17 +28,18 @@ fn set_accelerator(menu: tauri::State<TabMenu>, id: String, accel: Option<String
 }
 
 // Default menu, but Cmd+W closes the active tab instead of the (only) window, and Cmd+X archives
-// the thread instead of cutting (Cut is removed).
+// the thread instead of cutting (Cut is removed). Minimize is removed so Cmd+M can preview .md files.
 fn menu(app: &tauri::AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TabMenu)> {
     let menu = Menu::default(app)?;
     let mut items = Vec::new();
     let close_window = PredefinedMenuItem::close_window(app, None)?.text()?;
     let cut = PredefinedMenuItem::cut(app, None)?.text()?;
+    let minimize = PredefinedMenuItem::minimize(app, None)?.text()?;
     for kind in menu.items()? {
         let MenuItemKind::Submenu(sub) = kind else { continue };
         for item in sub.items()? {
             if let MenuItemKind::Predefined(p) = &item
-                && [&close_window, &cut].contains(&&p.text()?)
+                && [&close_window, &cut, &minimize].contains(&&p.text()?)
             {
                 sub.remove(p)?;
             }
@@ -87,7 +89,8 @@ fn git_branch(cwd: String) -> Option<String> {
 }
 
 // Open `path` in VSCodium. GUI apps don't inherit the shell PATH, so on macOS go through `open -a`.
-#[tauri::command]
+// Waits for the launcher so a missing VSCodium (`open` exits 1) reaches the error toast; async keeps it off the main thread.
+#[tauri::command(async)]
 fn open_in_codium(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
@@ -95,16 +98,53 @@ fn open_in_codium(path: String) -> Result<(), String> {
     cmd.args(["-a", "VSCodium"]);
     #[cfg(not(target_os = "macos"))]
     let mut cmd = std::process::Command::new("codium");
-    cmd.arg(&path).spawn().map(drop).map_err(|e| format!("open VSCodium: {e}"))
+    let out = cmd.arg(&path).output().map_err(|e| format!("open VSCodium: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("open VSCodium: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+// A text file for the markdown preview (src/markdown.ts); `~/` expands to home. Desktop only.
+#[tauri::command(async)]
+fn read_text_file(path: String) -> Result<String, String> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => std::path::Path::new(&std::env::var("HOME").map_err(|e| e.to_string())?).join(rest),
+        None => path.into(),
+    };
+    let len = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if len > 5 << 20 {
+        return Err(format!("{} is too large to preview ({len} bytes)", path.display()));
+    }
+    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+// Names of the .md/.markdown files directly in `dir` (the markdown preview's activity-bar icon cycles through them).
+#[tauri::command(async)]
+fn list_md_files(dir: String) -> Result<Vec<String>, String> {
+    let entries = std::fs::read_dir(&dir).map_err(|e| format!("{dir}: {e}"))?;
+    Ok(entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| {
+            let l = n.to_lowercase();
+            l.ends_with(".md") || l.ends_with(".markdown")
+        })
+        .collect())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+        // No injected link-click script: chat.ts opens links itself.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(sessions::Cache::default())
+        .manage(pty::Ptys::default())
+        .manage(git::Watchers::default())
         .setup(|app| {
             let (m, items) = menu(app.handle())?;
             app.set_menu(m)?;
@@ -117,13 +157,6 @@ pub fn run() {
             app.manage(rpc::Rpc::new(move |ev, payload| {
                 let _ = handle.emit(ev, payload);
             }));
-            match web::Web::load(app.handle()) {
-                Ok(w) => {
-                    app.manage(w);
-                    web::start(app.handle());
-                }
-                Err(e) => eprintln!("web access off: {e}"),
-            }
             Ok(())
         })
         .on_menu_event(|app, ev| {
@@ -141,19 +174,29 @@ pub fn run() {
             rpc::rpc_send,
             rpc::rpc_kill,
             rpc::rpc_tabs,
-            web::web_info,
             notify::notify,
             set_accelerator,
             summary::summary_get,
             summary::summary_refresh,
             git_branch,
             open_in_codium,
+            read_text_file,
+            list_md_files,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            git::git_status,
+            git::git_log,
+            git::git_branches,
+            git::git_watch,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, ev| {
             if let tauri::RunEvent::Exit = ev {
                 app.state::<rpc::Rpc>().shutdown();
+                app.state::<pty::Ptys>().shutdown();
             }
         });
 }
