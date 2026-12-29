@@ -1,5 +1,5 @@
 // Git graph (m13): shells out to `git -C <dir>` with the login PATH, so the user's config, hooks, and
-// credential helpers apply (no libgit2). Desktop only, not exposed over web access. Event: `git-changed` {root}.
+// credential helpers apply (no libgit2). Event: `git-changed` {root}.
 // Callers pass the repo root (from `git_status`) as `cwd`; paths are relative to it.
 use serde::Serialize;
 use serde_json::json;

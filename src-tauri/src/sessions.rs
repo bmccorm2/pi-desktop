@@ -113,7 +113,7 @@ fn update_config(app: &AppHandle, f: impl FnOnce(&mut Config)) -> Result<(), Str
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_vec_pretty(&c).unwrap()).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    let _ = app.emit("sessions-changed", ()); // other windows (web access) refresh too
+    let _ = app.emit("sessions-changed", ());
     Ok(())
 }
 
@@ -382,7 +382,7 @@ pub async fn list_folders(app: AppHandle) -> Result<Snapshot, String> {
 
 #[tauri::command]
 pub fn open_folder(app: AppHandle, path: String) -> Result<String, String> {
-    let p = expand_home(path.trim()); // web access types the path
+    let p = expand_home(path.trim());
     if !p.is_absolute() {
         return Err(format!("Use an absolute or ~ path: {}", p.display()));
     }

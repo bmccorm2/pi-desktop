@@ -1,11 +1,9 @@
-mod chat_view;
 mod git;
 mod notify;
 mod pty;
 mod rpc;
 mod sessions;
 mod summary;
-mod web;
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{Emitter, Manager};
@@ -140,15 +138,13 @@ fn list_md_files(dir: String) -> Result<Vec<String>, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // No injected link-click script: it calls IPC, which the chat view (chat_view.rs) lacks, so it
-        // swallowed target="_blank" clicks there. on_new_window handles those; chat.ts handles the main webview.
+        // No injected link-click script: chat.ts opens links itself.
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(sessions::Cache::default())
         .manage(pty::Ptys::default())
         .manage(git::Watchers::default())
-        .manage(chat_view::ChatOrigin::default())
         .setup(|app| {
             let (m, items) = menu(app.handle())?;
             app.set_menu(m)?;
@@ -161,13 +157,6 @@ pub fn run() {
             app.manage(rpc::Rpc::new(move |ev, payload| {
                 let _ = handle.emit(ev, payload);
             }));
-            match web::Web::load(app.handle()) {
-                Ok(w) => {
-                    app.manage(w);
-                    web::start(app.handle());
-                }
-                Err(e) => eprintln!("web access off: {e}"),
-            }
             Ok(())
         })
         .on_menu_event(|app, ev| {
@@ -185,7 +174,6 @@ pub fn run() {
             rpc::rpc_send,
             rpc::rpc_kill,
             rpc::rpc_tabs,
-            web::web_info,
             notify::notify,
             set_accelerator,
             summary::summary_get,
@@ -202,9 +190,6 @@ pub fn run() {
             git::git_log,
             git::git_branches,
             git::git_watch,
-            chat_view::chat_view_show,
-            chat_view::chat_view_bounds,
-            chat_view::chat_view_hide,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

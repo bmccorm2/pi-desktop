@@ -1,14 +1,14 @@
 // Chat tabs: one `pi --mode rpc` process per tab, prompt input, streamed output.
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import DOMPurify from "dompurify";
-import { ArrowUp, Check, Copy, createElement, Eye, Info, Square } from "lucide";
+import { Check, Copy, createElement, Eye, Info } from "lucide";
 import { marked } from "marked";
-import { chatMode } from "./chat-view";
 import { el, plain } from "./dom";
 import { held, matches } from "./keys";
 import { pick } from "./picker";
 import { openSettings } from "./settings";
-import { TAURI, invoke, listen, openUrl } from "./transport";
 
 // pi's wire records are loosely typed; see pi docs json.md / message-types.md.
 type Msg = any;
@@ -213,11 +213,6 @@ export function activeFile() {
   return active?.file;
 }
 
-/** Id and cwd of the active tab, if any. */
-export function activeTab() {
-  return active && { id: active.id, cwd: active.cwd };
-}
-
 /** Live state of each open tab, keyed by tab id (includes tabs with no file yet). */
 export function tabStates() {
   return new Map([...tabs].map(([id, t]) => [id, t.state]));
@@ -237,11 +232,10 @@ export function syncTitles(titles: Map<string, string>) {
   }
 }
 
-/** Shows tab `id` (from a toast or notification click), switching to Code mode. */
+/** Shows tab `id` (from a toast or notification click). */
 export function focusTab(id: number) {
   const t = tabs.get(id);
   if (!t) return;
-  document.dispatchEvent(new Event("tab-focus"));
   activate(t);
 }
 
@@ -407,20 +401,7 @@ class ChatTab extends Tab {
     this.attach.hidden = this.summary.hidden = true;
     const composer = el("div", "composer");
     const box = el("div", "prompt-box"); // pasted images sit inside the box, above the text
-    // Send and Stop buttons for phones (no Enter/Esc keys to rely on); CSS shows them only on narrow screens.
-    const actions = el("div", "prompt-actions");
-    const action = (cls: string, title: string, icon: typeof Square, run: () => void) => {
-      const b = el("button", `icon-btn ${cls}`);
-      b.type = "button";
-      b.title = title;
-      b.append(createElement(icon, { class: "icon" }));
-      b.onpointerdown = (ev) => ev.preventDefault(); // keep the prompt focused, so the keyboard stays up
-      b.onclick = run;
-      actions.append(b);
-    };
-    action("stop-btn", "Stop", Square, () => this.abort());
-    action("send-btn", "Send", ArrowUp, () => this.send());
-    box.append(this.attach, this.input, actions);
+    box.append(this.attach, this.input);
     box.onclick = (ev) => {
       if (ev.target === box) this.input.focus();
     };
@@ -439,9 +420,8 @@ class ChatTab extends Tab {
     try {
       const stats = await this.rpc({ type: "get_session_stats" });
       const pct = stats.contextUsage?.percent;
-      // Token counts are hidden on phones (CSS).
       this.fStats.replaceChildren(
-        el("span", "stats-tokens", `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}  `),
+        `↑${fmtTokens(stats.tokens?.input ?? 0)} ↓${fmtTokens(stats.tokens?.output ?? 0)}  `,
         `CTX ${pct == null ? "?" : Math.round(pct)}%  $${+(stats.cost ?? 0).toFixed(1)}`,
       );
     } catch (e) {
@@ -454,13 +434,9 @@ class ChatTab extends Tab {
     this.showCwd(branch || null);
   }
 
-  // Desktop shows the full path; phones (CSS) show only the last folder.
   showCwd(branch: string | null) {
     const dir = this.cwd.replace(/^\/Users\/[^/]+/, "~");
-    const leaf = dir.split("/").filter(Boolean).pop() ?? dir;
-    const b = branch ? ` (${branch})` : "";
-    this.fCwd.title = dir + b;
-    this.fCwd.replaceChildren(el("span", "cwd-full", dir), el("span", "cwd-leaf", leaf), b);
+    this.fCwd.title = this.fCwd.textContent = dir + (branch ? ` (${branch})` : "");
   }
 
   // `st` is a get_state result.
@@ -471,12 +447,7 @@ class ChatTab extends Tab {
       this.fModel.textContent = "no model";
       return;
     }
-    // Provider and thinking level are hidden on phones (CSS).
-    this.fModel.replaceChildren(
-      el("span", "model-extra", `(${st.model.provider}) `),
-      st.model.id,
-      el("span", "model-extra", st.model.reasoning ? ` think:${st.thinkingLevel}` : ""),
-    );
+    this.fModel.textContent = `(${st.model.provider}) ${st.model.id}${st.model.reasoning ? ` think:${st.thinkingLevel}` : ""}`;
   }
 
   refreshModel() {
@@ -569,8 +540,7 @@ class ChatTab extends Tab {
   shown() {
     this.follow = true;
     this.stick();
-    // Touch devices: focusing would pop the on-screen keyboard on every tab switch.
-    if (!matchMedia("(pointer: coarse)").matches) this.input.focus();
+    this.input.focus();
   }
 
   updateState() {
@@ -942,7 +912,7 @@ class ChatTab extends Tab {
           link.type = "button";
           link.title = "Show in Finder";
           link.onclick = () => revealItemInDir(path).catch((e) => this.note(String(e), "error"));
-          n.append("Exported to ", TAURI ? link : path);
+          n.append("Exported to ", link);
           this.inner.append(n);
           break;
         }
@@ -997,9 +967,9 @@ class ChatTab extends Tab {
     a.textContent = argSummary(args);
     a.title = JSON.stringify(args ?? {}, null, 2);
     card.querySelector(".tool-in")!.textContent = clip(argDetail(args));
-    // Markdown files get a Preview button (src/markdown.ts listens; desktop only).
+    // Markdown files get a Preview button (src/markdown.ts listens).
     const p = args?.path ?? args?.file_path;
-    if (TAURI && typeof p === "string" && /\.(md|markdown)$/i.test(p) && !card.querySelector(".tool-preview")) {
+    if (typeof p === "string" && /\.(md|markdown)$/i.test(p) && !card.querySelector(".tool-preview")) {
       const path = /^[/~]/.test(p) ? p : `${this.cwd}/${p.replace(/^\.\//, "")}`;
       const b = el("button", "icon-btn tool-preview");
       b.type = "button";
@@ -1280,6 +1250,7 @@ function activate(tab?: Tab, track = true) {
   emptyEl.hidden = !!tab;
   tab?.setUnread(false);
   stateChanged(); // the sidebar highlights the active thread
+  if (track && tab instanceof ChatTab) threadOpened(tab.cwd);
   tab?.shown();
 }
 
@@ -1317,12 +1288,16 @@ async function spawn(cwd: string, session?: string) {
   }
 }
 
+// Tells the sidebar to expand the thread's folder.
+const threadOpened = (cwd: string) => document.dispatchEvent(new CustomEvent("thread-opened", { detail: cwd }));
+
 function addTab(id: number, cwd: string, title: string, queue: Msg[]) {
   const tab = new ChatTab(id, cwd, title);
   tab.queue = queue;
   tabs.set(id, tab);
   tabsEl.append(tab.btn);
   contentEl.append(tab.pane);
+  threadOpened(cwd);
   return tab;
 }
 
@@ -1348,7 +1323,7 @@ export async function openSession(cwd: string, file?: string, title = "New sessi
   return run;
 }
 
-/** Shows the tabs already running in the backend: opened in the app while this is a browser, or before a reload. */
+/** Shows the tabs already running in the backend (opened before a reload). */
 export async function attachTabs() {
   const list = await invoke<{ tab: number; cwd: string }[]>("rpc_tabs");
   for (const { tab: id, cwd } of list) {
@@ -1361,15 +1336,15 @@ export async function attachTabs() {
 }
 
 // Menu items: Cmd+N new thread like the active tab, Cmd+W close it (never the window), Cmd+X archive and close,
-// Cmd+L pick a model. None of them act in Chat mode (chat-app is on screen, not the tabs).
+// Cmd+L pick a model.
 function newThread() {
   if (active) openSession(active.cwd).catch(console.error);
 }
-listen("new-thread", () => chatMode() || newThread());
-listen("close-tab", () => chatMode() || active?.close());
+listen("new-thread", newThread);
+listen("close-tab", () => active?.close());
 const chat = () => (active instanceof ChatTab ? active : undefined);
-listen("archive-thread", () => chatMode() || (chat() ? chat()!.archive() : active?.close()));
-listen("model", () => !chatMode() && !document.querySelector("dialog[open]") && chat()?.pickModel());
+listen("archive-thread", () => (chat() ? chat()!.archive() : active?.close()));
+listen("model", () => !document.querySelector("dialog[open]") && chat()?.pickModel());
 
 // Ctrl+W closes the tab; next/prev tab (Ctrl+Tab / Ctrl+Shift+Tab) cycle tabs in MRU order; Cmd+L picks a model.
 // Not while a modal (Settings, picker) is open: Settings may be recording a shortcut.
@@ -1388,16 +1363,6 @@ document.addEventListener(
       cycle.i = (cycle.i + (matches(ev, "prevTab") ? n - 1 : 1)) % n;
       activate(cycle.list[cycle.i], false);
       showSwitcher();
-    } else if (!TAURI && matches(ev, "model")) {
-      ev.preventDefault();
-      chat()?.pickModel();
-    } else if (!TAURI && (matches(ev, "new-thread") || matches(ev, "close-tab") || matches(ev, "archive-thread"))) {
-      // Native menu items in the app; the browser may keep some combos (Cmd+W, Cmd+N) for itself.
-      ev.preventDefault();
-      if (matches(ev, "new-thread")) newThread();
-      else if (matches(ev, "close-tab")) active?.close();
-      else if (chat()) chat()!.archive();
-      else active?.close();
     }
   },
   true,

@@ -5,7 +5,7 @@ import { Tab, addView, allTabs, currentTab, nextViewId, renderMd, showTab } from
 import { el } from "./dom";
 import { onKey } from "./keys";
 import { errorToast } from "./toast";
-import { invoke } from "./transport";
+import { invoke } from "@tauri-apps/api/core";
 
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
 

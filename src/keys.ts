@@ -1,6 +1,7 @@
 // Rebindable keyboard shortcuts (localStorage `keys`). A combo is "Ctrl+Alt+Shift+Cmd+<KeyboardEvent.code>"
 // (modifiers in that order), which is also a valid Tauri menu accelerator.
-import { TAURI, invoke, listen } from "./transport";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export const ACTIONS = {
   send: ["Send prompt (steers while running)", "Enter"],
@@ -10,8 +11,6 @@ export const ACTIONS = {
   nextPrompt: ["Recall later prompt", "ArrowDown"],
   thinking: ["Cycle thinking level", "Shift+Tab"],
   model: ["Choose model", "Cmd+KeyL"],
-  codeMode: ["Show Code", "Cmd+Digit1"],
-  chatMode: ["Show Chat", "Cmd+Digit2"],
   nextTab: ["Next tab (recent order)", "Ctrl+Tab"],
   prevTab: ["Previous tab (recent order)", "Ctrl+Shift+Tab"],
   terminal: ["Toggle terminal", "Ctrl+Backquote"],
@@ -71,7 +70,6 @@ export function label(c: string) {
 
 /** Pushes menu shortcuts to the native menu; `off` clears them (while recording a new combo). */
 export function syncMenu(off = false) {
-  if (!TAURI) return; // no native menu in a browser; chat.ts handles these keys
   for (const id of MENU) invoke("set_accelerator", { id, accel: off ? null : keys[id] || null }).catch(console.warn);
 }
 
@@ -106,7 +104,7 @@ const MAC_MORE: Record<number, string> = {
   76: "Enter", 115: "Home", 116: "PageUp", 117: "Delete", 119: "End", 121: "PageDown",
   123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp",
 };
-if (TAURI && navigator.platform.startsWith("Mac")) {
+if (navigator.platform.startsWith("Mac")) {
   window.addEventListener("keydown", (ev) => ev.isTrusted && ev.metaKey && ev.stopImmediatePropagation(), true);
   listen<[number, boolean, boolean, boolean]>("cmd-key", ({ payload: [kc, shiftKey, altKey, ctrlKey] }) => {
     const code = MAC_MORE[kc] ?? MAC_CODES[kc];

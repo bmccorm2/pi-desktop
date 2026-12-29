@@ -1,12 +1,13 @@
-// Integrated terminal (desktop only): a bottom panel with one login shell per folder, showing the active tab's.
+// Integrated terminal (desktop only): a bottom panel with one login shell per tab, shown only on tabs that opened one.
 // Ctrl+` (or Ctrl+~) toggles it. Backend: src-tauri/src/pty.rs.
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { SquareTerminal, Trash2, X, createElement } from "lucide";
-import { activeTab } from "./chat";
+import { Tab, allTabs, currentTab } from "./chat";
 import { el } from "./dom";
 import { combo, keys, label, matches } from "./keys";
-import { invoke, listen } from "./transport";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 const main = document.querySelector<HTMLElement>(".main-col")!;
 const panel = el("section", "terminal-panel");
@@ -23,22 +24,14 @@ const btn = (icon: typeof X, tip: string, fn: () => void) => {
   b.onclick = fn;
   return b;
 };
-head.append(title, btn(Trash2, "Kill terminal", kill), btn(X, "Hide panel", () => show(false)));
-// Shown when following a tab switch into a folder with no shell yet; shells only spawn on an explicit open.
-const idle = el("button", "terminal-idle link-btn");
-idle.type = "button";
-idle.onclick = () => show(true);
-host.append(idle);
+head.append(title, btn(Trash2, "Kill terminal", () => kill()), btn(X, "Hide panel", hide));
 panel.append(resizer, head, host);
 main.append(panel);
 
 // Activity bar button (the strip opposite the sidebar); highlighted while the panel is open.
 const bar = document.querySelector<HTMLElement>("#activity-bar")!;
 const barBtn = btn(SquareTerminal, "", toggle);
-const tip = () => {
-  barBtn.title = `Terminal (${label(keys.terminal)})`;
-  idle.textContent = `Start a terminal here (${label(keys.terminal)})`;
-};
+const tip = () => (barBtn.title = `Terminal (${label(keys.terminal)})`);
 tip();
 document.addEventListener("keys-changed", tip);
 bar.append(barBtn);
@@ -47,18 +40,16 @@ bar.hidden = false;
 const css = getComputedStyle(document.documentElement);
 const v = (name: string) => css.getPropertyValue(name).trim();
 
-// One shell per folder; the panel shows the active tab's ("" = home when no tab is open).
-interface Shell { cwd: string; term: Terminal; fit: FitAddon; div: HTMLElement; id?: number; starting?: Promise<void> }
-const shells = new Map<string, Shell>();
-let cur: Shell | undefined;
+// One shell per tab (undefined = no tab open, in the home folder). `open` is false while the tab's panel is hidden.
+interface Shell { tab?: Tab; cwd: string; open: boolean; term: Terminal; fit: FitAddon; div: HTMLElement; id?: number; starting?: Promise<void> }
+const shells = new Map<Tab | undefined, Shell>();
+let cur: Shell | undefined; // the shell on screen
 
 // Let app shortcuts (toggle, tab cycling) and every ⌘ combo through to the page instead of the shell.
 const isToggle = (ev: KeyboardEvent) =>
   matches(ev, "terminal") || (keys.terminal === "Ctrl+Backquote" && combo(ev) === "Ctrl+Shift+Backquote");
 
-function shellFor(cwd: string): Shell {
-  let sh = shells.get(cwd);
-  if (sh) return sh;
+function create(tab?: Tab): Shell {
   const term = new Terminal({
     fontFamily: "ui-monospace, Menlo, monospace",
     fontSize: 12,
@@ -72,21 +63,13 @@ function shellFor(cwd: string): Shell {
   const div = el("div", "terminal-shell");
   host.append(div);
   term.open(div);
-  const s: Shell = { cwd, term, fit, div };
+  const s: Shell = { tab, cwd: tab?.cwd ?? "", open: true, term, fit, div };
   term.attachCustomKeyEventHandler((ev) => !(ev.metaKey || isToggle(ev) || matches(ev, "nextTab") || matches(ev, "prevTab")));
   term.onData((data) => s.id !== undefined && invoke("pty_write", { id: s.id, data }).catch(console.warn));
   term.onResize(({ cols, rows }) => s.id !== undefined && invoke("pty_resize", { id: s.id, cols, rows }).catch(console.warn));
-  shells.set(cwd, s);
+  shells.set(tab, s);
   return s;
 }
-
-// The folder's own shell, else the deepest open shell whose folder contains it (so previewing docs/x.md or a
-// subfolder repo reuses the project's shell instead of spawning one per subfolder).
-const near = (cwd: string) =>
-  shells.get(cwd) ??
-  [...shells.values()]
-    .filter((s) => s.cwd && cwd.startsWith(s.cwd + "/"))
-    .sort((a, b) => b.cwd.length - a.cwd.length)[0];
 
 const byId = (id: number) => [...shells.values()].find((s) => s.id === id);
 // pty.rs can emit output/exit before pty_spawn's reply sets s.id; buffer those while a spawn is pending
@@ -99,23 +82,29 @@ const route = (id: number, f: (s: Shell) => void) => {
   else if (spawning) (early.get(id) ?? early.set(id, []).get(id)!).push(f);
 };
 listen<{ id: number; data: string }>("pty-output", ({ payload }) => route(payload.id, (s) => s.term.write(payload.data)));
-listen<{ id: number }>("pty-exit", ({ payload }) => route(payload.id, exited));
+listen<{ id: number }>("pty-exit", ({ payload }) => route(payload.id, remove));
 
-function exited(s: Shell) {
-  if (shells.get(s.cwd) !== s) return;
+function remove(s: Shell) {
+  if (shells.get(s.tab) !== s) return;
+  shells.delete(s.tab);
+  const shown = s === cur;
+  sync();
   s.term.dispose();
   s.div.remove();
-  shells.delete(s.cwd);
-  if (s === cur) {
-    cur = undefined;
-    show(false);
-  }
+  if (shown) focusPrompt();
+}
+
+function kill(s = cur) {
+  if (!s) return;
+  if (s.id !== undefined) invoke("pty_kill", { id: s.id }).catch(console.warn);
+  remove(s); // still spawning: start() kills it once the id is known
 }
 
 function start(s: Shell) {
   spawning++;
   s.starting = invoke<number>("pty_spawn", { cwd: s.cwd || undefined, cols: s.term.cols, rows: s.term.rows })
     .then((n) => {
+      if (shells.get(s.tab) !== s) return invoke<void>("pty_kill", { id: n }).catch(console.warn);
       s.id = n;
       const queued = early.get(n) ?? [];
       early.delete(n);
@@ -128,43 +117,45 @@ function start(s: Shell) {
     });
 }
 
-function show(on: boolean, focus = true) {
-  panel.hidden = !on;
-  barBtn.classList.toggle("on", on);
-  if (!on) {
-    // Back to the active thread's prompt.
-    document.querySelector<HTMLElement>("#tab-content .pane:not([hidden]) textarea")?.focus();
-    return;
-  }
-  const want = activeTab()?.cwd ?? "";
-  // Following a tab (focus=false) only reuses an existing shell, so clicking through tabs doesn't spawn one per folder.
-  cur = near(want) ?? (focus ? shellFor(want) : undefined);
-  const cwd = cur?.cwd ?? want;
-  for (const s of shells.values()) s.div.hidden = s !== cur;
-  idle.hidden = !!cur;
-  title.textContent = cwd ? cwd.replace(/^\/Users\/[^/]+/, "~") : "Terminal";
-  title.title = cwd;
+const focusPrompt = () => document.querySelector<HTMLElement>("#tab-content .pane:not([hidden]) textarea")?.focus();
+
+// Shows the active tab's shell if it has one open, else hides the panel.
+function sync() {
+  const s = shells.get(currentTab());
+  const next = s?.open ? s : undefined;
+  if (next === cur) return;
+  cur = next;
+  panel.hidden = !cur;
+  barBtn.classList.toggle("on", !!cur);
+  for (const o of shells.values()) o.div.hidden = o !== cur;
   if (!cur) return;
+  title.textContent = cur.cwd ? cur.cwd.replace(/^\/Users\/[^/]+/, "~") : "Terminal";
+  title.title = cur.cwd;
   cur.fit.fit();
-  if (cur.id === undefined && !cur.starting) start(cur);
-  if (focus) cur.term.focus();
 }
 
-// Follow the active tab's folder while the panel is open.
-document.addEventListener("tab-state", () => {
-  const cwd = activeTab()?.cwd ?? "";
-  if (!panel.hidden && (!cur || (cwd !== cur.cwd && near(cwd) !== cur))) show(true, false);
-});
+function hide() {
+  if (cur) cur.open = false;
+  sync();
+  focusPrompt();
+}
 
-// Open (or start the placeholder's shell) / hide.
 function toggle() {
-  show(!!panel.hidden || !cur);
+  if (cur) return hide();
+  panel.hidden = false; // xterm measures its font when created, so the panel must be visible
+  const s = shells.get(currentTab()) ?? create(currentTab());
+  s.open = true;
+  sync();
+  if (s.id === undefined && !s.starting) start(s);
+  s.term.focus();
 }
 
-function kill() {
-  if (cur?.id !== undefined) invoke("pty_kill", { id: cur.id }).catch(console.warn);
-  else show(false);
-}
+// Follow tab switches; a closed tab takes its shell with it.
+document.addEventListener("tab-state", () => {
+  const live = new Set(allTabs());
+  for (const s of [...shells.values()]) if (s.tab && !live.has(s.tab)) kill(s);
+  sync();
+});
 
 new ResizeObserver(() => !panel.hidden && cur?.fit.fit()).observe(host);
 

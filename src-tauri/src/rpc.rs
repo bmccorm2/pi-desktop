@@ -240,7 +240,7 @@ pub fn rpc_kill(rpc: tauri::State<'_, Rpc>, tab: u64) {
     rpc.kill(tab)
 }
 
-// Running tabs, so another window (a browser) can attach to them.
+// Running tabs, so the page can reattach to them after a reload.
 #[tauri::command]
 pub fn rpc_tabs(rpc: tauri::State<'_, Rpc>) -> Vec<Value> {
     rpc.list().into_iter().map(|(tab, cwd)| json!({ "tab": tab, "cwd": cwd })).collect()

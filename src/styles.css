@@ -38,7 +38,6 @@ body {
 #app {
   display: flex;
   height: 100vh;
-  height: 100dvh; /* mobile Safari: excludes the browser toolbars */
 }
 
 #sidebar {
@@ -248,19 +247,6 @@ body.sidebar-right .sidebar-brand {
   position: relative;
 }
 
-/* Chat mode: the native chat-app webview (src/chat-view.ts) sits on this box, covering #main. */
-#chat-host {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  background: var(--bg);
-  color: var(--text-dim);
-  padding: 16px;
-}
-#chat-host[hidden] {
-  display: none;
-}
-
 .topbar {
   display: flex;
   height: 36px;
@@ -274,12 +260,6 @@ body.sidebar-right .sidebar-brand {
   flex: 1;
   min-width: 0;
   overflow-x: auto;
-}
-
-/* Sidebar drawer toggle and backdrop: narrow screens only. */
-#nav-btn,
-#nav-backdrop {
-  display: none;
 }
 
 .tab {
@@ -731,10 +711,6 @@ body.sidebar-right .sidebar-brand {
   cursor: text;
 }
 
-.prompt-actions {
-  display: none;
-}
-
 .prompt-box:focus-within {
   border-color: var(--accent);
 }
@@ -793,10 +769,6 @@ body.sidebar-right .sidebar-brand {
   min-width: 0;
   text-align: center;
   color: var(--text);
-}
-
-.cwd-leaf {
-  display: none; /* phones only */
 }
 
 .prompt {
@@ -985,42 +957,6 @@ body.sidebar-right .sidebar-brand {
   color: var(--error);
 }
 
-.mode-switch {
-  display: flex;
-  flex: 1;
-  gap: 2px;
-  margin-right: 8px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-.mode-switch button {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  font: inherit;
-  font-weight: 500;
-  color: var(--text-dim);
-  background: none;
-  border: none;
-  border-radius: 6px;
-  padding: 5px 10px;
-  cursor: pointer;
-}
-
-.mode-switch button:hover {
-  color: var(--text);
-}
-
-.mode-switch button.on {
-  color: var(--text);
-  background: var(--bg-elev);
-}
-
 /* Archive/restore button replaces the age on hover. */
 .session .row-action {
   display: none;
@@ -1122,30 +1058,6 @@ dialog.settings::backdrop {
 
 .settings-group .setting + .setting {
   margin-top: 10px;
-}
-
-.setting-text {
-  cursor: default;
-}
-.setting-text > span {
-  flex: 1;
-  min-width: 0;
-}
-.setting .text-input {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  margin-top: 6px;
-  padding: 4px 8px;
-  font: 12px ui-monospace, Menlo, monospace;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  outline: none;
-}
-.setting .text-input:focus {
-  border-color: var(--accent);
 }
 
 .toasts {
@@ -1425,277 +1337,6 @@ dialog.picker::backdrop {
   color: var(--text-dim);
 }
 
-/* Settings → Web access */
-.web-row {
-  display: flex;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.web-link {
-  margin-top: 10px;
-  padding: 4px 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  user-select: all;
-  font: 12px ui-monospace, Menlo, monospace;
-  color: var(--text-dim);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-}
-
-.web-error {
-  color: var(--error);
-}
-
-.web-link:empty,
-.web-error:empty {
-  display: none;
-}
-
-.web-row + .web-error {
-  margin-top: 10px;
-}
-
-/* Browser opened without a valid token: sign-in form. */
-.web-denied {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 360px;
-  margin: 0 auto;
-  padding: 40px 20px;
-  color: var(--text-dim);
-}
-
-.web-denied h2 {
-  margin: 0;
-  color: var(--text);
-}
-
-.web-denied p {
-  margin: 0;
-}
-
-.web-denied input {
-  padding: 8px;
-  font: 16px ui-monospace, Menlo, monospace; /* 16px: no iOS zoom on focus */
-  color: var(--text);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-}
-
-.web-denied .btn {
-  padding: 8px;
-}
-
-/* Kept in the form for password managers, not shown. */
-.web-denied .web-user {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* Phones (e.g. iPhone 13 mini, 375px): sidebar becomes a drawer, roomier touch targets. */
-@media (max-width: 700px) {
-  #sidebar {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 20;
-    width: min(85vw, 320px) !important; /* ignore the desktop drag width */
-    transform: translateX(-100%);
-    transition: transform 0.2s ease;
-  }
-
-  body.sidebar-right #sidebar {
-    left: auto;
-    right: 0;
-    transform: translateX(100%);
-  }
-
-  body.nav-open #sidebar {
-    transform: none;
-    box-shadow: 0 0 24px rgb(0 0 0 / 0.5);
-  }
-
-  body.nav-open #nav-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 19;
-    background: rgb(0 0 0 / 0.5);
-  }
-
-  .sidebar-resizer {
-    display: none;
-  }
-
-  .topbar {
-    height: 44px;
-  }
-
-  #nav-btn {
-    display: block;
-    flex-shrink: 0;
-    padding: 0 14px;
-    border-radius: 0;
-    border-right: 1px solid var(--border);
-  }
-
-  #nav-btn .icon {
-    width: 18px;
-    height: 18px;
-  }
-
-  .tab-label {
-    max-width: 140px;
-  }
-
-  .tab-close {
-    padding: 8px 10px;
-  }
-
-  .icon-btn {
-    padding: 6px 8px;
-  }
-
-  .session .row-action {
-    margin-right: 2px; /* match the wider head buttons */
-  }
-
-  .folder-head {
-    padding: 6px 8px 6px 2px;
-  }
-
-  .session {
-    padding-top: 9px;
-    padding-bottom: 9px;
-  }
-
-  .log {
-    padding: 12px;
-  }
-
-  .summary {
-    padding: 6px 12px;
-  }
-
-  .composer {
-    padding: 8px 10px 10px;
-  }
-
-  .slash-hints {
-    left: 10px;
-    right: 10px;
-  }
-
-  /* 16px keeps iOS from zooming in when a field gets focus. */
-  input,
-  textarea,
-  .prompt {
-    font-size: 16px;
-  }
-
-  /* Send (and Stop while a run is going) inside the prompt box, bottom right. */
-  .prompt-box {
-    position: relative;
-  }
-
-  .prompt-box .prompt {
-    padding-right: 48px;
-  }
-
-  .pane:not([data-state="idle"]) .prompt-box .prompt {
-    padding-right: 90px;
-  }
-
-  .prompt-actions {
-    display: flex;
-    gap: 6px;
-    position: absolute;
-    right: 6px;
-    bottom: 6px;
-  }
-
-  .prompt-actions .icon-btn {
-    padding: 8px;
-    border: 1px solid var(--border);
-  }
-
-  .prompt-actions .icon {
-    width: 18px;
-    height: 18px;
-  }
-
-  .prompt-actions .send-btn {
-    color: var(--text);
-    background: var(--accent);
-  }
-
-  .prompt-actions .stop-btn {
-    display: none;
-    color: var(--error);
-    background: var(--bg);
-  }
-
-  .pane:not([data-state="idle"]) .stop-btn {
-    display: block;
-  }
-
-  .stop-btn .icon {
-    fill: currentColor;
-  }
-
-  .footer {
-    gap: 10px;
-    padding: 4px 12px;
-    font-size: 11px;
-  }
-
-  .footer-cwd .cwd-full,
-  .footer-model .model-extra,
-  .footer-stats .stats-tokens {
-    display: none;
-  }
-
-  .footer-cwd .cwd-leaf {
-    display: inline;
-  }
-
-  .footer-model {
-    flex: 1;
-    min-width: 0;
-    text-align: right;
-  }
-
-  .md {
-    overflow-wrap: break-word;
-  }
-
-  .md table {
-    display: block;
-    overflow-x: auto;
-  }
-
-  .toast {
-    max-width: calc(100vw - 32px);
-  }
-}
-
-/* Touch screens have no hover: keep the archive button visible (a hover swap would eat the first tap). */
-@media (hover: none) {
-  .session .row-action {
-    display: block;
-  }
-}
-
 /* ---------- Git graph tabs (src/git.ts) ---------- */
 
 #activity-bar .icon-btn {
@@ -1910,11 +1551,6 @@ dialog.picker::backdrop {
 
 .terminal-shell {
   height: 100%;
-}
-
-.terminal-idle {
-  margin-top: 8px;
-  color: var(--text-dim);
 }
 
 /* Build stamp at the right end of the sidebar footer. */

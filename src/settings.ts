@@ -2,15 +2,12 @@
 import { Settings, X, createElement } from "lucide";
 import { el } from "./dom";
 import { ACTIONS, type Action, combo, isModifier, keys, label, resetKeys, setKey, syncMenu } from "./keys";
-import { TAURI, invoke, openUrl } from "./transport";
 
-const DEFAULTS = { badgeDone: true, toasts: true, sound: true, sidebarRight: false, chatUrl: "https://chat.mccormick.sh" };
+const DEFAULTS = { badgeDone: true, toasts: true, sound: true, sidebarRight: false };
 type Key = keyof typeof DEFAULTS;
 type BoolKey = { [K in Key]: (typeof DEFAULTS)[K] extends boolean ? K : never }[Key];
 
 export const settings: typeof DEFAULTS = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("settings") ?? "{}") };
-// chat-app moved from chat1 to chat.mccormick.sh; a saved old default would load a dead host.
-if (settings.chatUrl === "https://chat1.mccormick.sh") settings.chatUrl = DEFAULTS.chatUrl;
 
 function set<K extends Key>(key: K, value: (typeof DEFAULTS)[K]) {
   settings[key] = value;
@@ -31,30 +28,6 @@ function toggle(key: BoolKey, label: string, hint: string) {
   const text = el("span", "");
   text.append(el("span", "setting-label", label), el("span", "setting-hint", hint));
   row.append(box, text);
-  return row;
-}
-
-// Chat mode's URL; saved on blur or Enter, and only when it's an http(s) URL.
-function chatUrlInput() {
-  const row = el("label", "setting setting-text");
-  const input = el("input", "text-input");
-  input.type = "url";
-  input.spellcheck = false;
-  input.value = settings.chatUrl;
-  const save = () => {
-    const v = input.value.trim();
-    let ok = false;
-    try {
-      ok = ["http:", "https:"].includes(new URL(v).protocol);
-    } catch {}
-    if (!ok) return void (input.value = settings.chatUrl);
-    if (v !== settings.chatUrl) set("chatUrl", v);
-  };
-  input.onblur = save;
-  input.onkeydown = (ev) => ev.key === "Enter" && (ev.preventDefault(), save());
-  const text = el("span", "");
-  text.append(el("span", "setting-label", "Chat URL"), el("span", "setting-hint", "The chat app shown in Chat mode"), input);
-  row.append(text);
   return row;
 }
 
@@ -107,43 +80,6 @@ const shortcuts = group("Keyboard shortcuts", ...(Object.keys(ACTIONS) as Action
 shortcuts.append(el("div", "setting-hint", "⌃W also closes the tab; Shift+Enter adds a new line; ⌘V pastes a screenshot."));
 showKeys();
 
-// Web access (app only): the browser link (token in its fragment).
-const webLink = el("div", "web-link"); // truncated; the copy button gives the full URL
-let webToken = "";
-function copyBtn(text: string, value: () => string) {
-  const b = el("button", "btn", text);
-  b.type = "button";
-  b.onclick = () =>
-    navigator.clipboard.writeText(value()).then(() => {
-      b.textContent = "Copied";
-      setTimeout(() => (b.textContent = text), 1200);
-    }, console.warn);
-  return b;
-}
-const webCopy = copyBtn("Copy", () => webLink.textContent ?? "");
-// For the browser sign-in form (e.g. saved in a password manager for a home screen app).
-const tokenCopy = copyBtn("Copy token", () => webToken);
-const webOpen = el("button", "btn", "Open");
-webOpen.type = "button";
-webOpen.onclick = () => openUrl(webLink.textContent ?? "").catch(console.warn);
-const webRow = el("div", "web-row");
-webRow.append(webCopy, webOpen, tokenCopy);
-const webError = el("div", "setting-hint web-error");
-const webGroup = group(
-  "Web access",
-  el("div", "setting-hint", "Use pi-desktop from a browser while the app runs. Anyone with this link can run commands on this Mac."),
-  webLink,
-  webRow,
-  webError,
-);
-function loadWeb() {
-  invoke<{ url: string; token: string; error?: string }>("web_info").then((w) => {
-    webLink.textContent = w.url;
-    webToken = w.token;
-    webError.textContent = w.error ?? "";
-  }, (e) => (webError.textContent = String(e)));
-}
-
 const dialog = el("dialog", "settings");
 const close = el("button", "icon-btn");
 close.type = "button";
@@ -159,16 +95,9 @@ body.append(
   group(
     "Notifications",
     toggle("toasts", "Allow toast notifications", "When a session finishes or needs input in the background; click to open it"),
-    // A browser has no Dock badge, and its notifications use the system sound setting.
-    ...(TAURI
-      ? [
-          toggle("sound", "Play sound", "With system notifications while the window is in the background"),
-          toggle("badgeDone", "Badge Dock icon when done", "When a session finishes while the window is in the background"),
-        ]
-      : []),
+    toggle("sound", "Play sound", "With system notifications while the window is in the background"),
+    toggle("badgeDone", "Badge Dock icon when done", "When a session finishes while the window is in the background"),
   ),
-  group("Chat", chatUrlInput()),
-  ...(TAURI ? [webGroup] : []),
   shortcuts,
 );
 dialog.append(body);
@@ -180,8 +109,5 @@ document.body.append(dialog);
 
 const gear = document.querySelector<HTMLElement>("#settings-btn")!;
 gear.append(createElement(Settings, { class: "icon" }));
-export const openSettings = () => {
-  if (TAURI) loadWeb();
-  dialog.showModal();
-};
+export const openSettings = () => dialog.showModal();
 gear.onclick = openSettings;

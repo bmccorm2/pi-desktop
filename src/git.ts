@@ -5,7 +5,8 @@ import { el } from "./dom";
 import { keys, label, onKey } from "./keys";
 import { pick } from "./picker";
 import { errorToast } from "./toast";
-import { invoke, listen } from "./transport";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 interface Status { root: string; head: string | null; upstream: string | null; changes: number }
 interface Commit { hash: string; parents: string[]; author: string; email: string; date: number; refs: string[]; message: string }

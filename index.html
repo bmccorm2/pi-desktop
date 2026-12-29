@@ -5,13 +5,6 @@
     <link rel="stylesheet" href="/src/styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>pi-desktop</title>
-    <!-- Web access: installable on a phone home screen (full screen, own icon). -->
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="pi" />
-    <meta name="theme-color" content="#1f2227" />
     <script type="module" src="/src/main.ts" defer></script>
   </head>
 
@@ -20,10 +13,7 @@
       <aside id="sidebar">
         <div class="sidebar-brand"><b>pi</b> / desktop</div>
         <header class="sidebar-header">
-          <div class="mode-switch" role="tablist">
-            <button type="button" data-mode="code">Code</button>
-            <button type="button" data-mode="chat">Chat</button>
-          </div>
+          <span class="sidebar-title">Folders</span>
           <button id="open-folder" class="icon-btn" type="button" title="Open folder" aria-label="Open folder"></button>
         </header>
         <nav id="folders"></nav>
@@ -33,11 +23,8 @@
         </footer>
       </aside>
 
-      <div id="nav-backdrop"></div>
       <main id="main">
-        <div id="chat-host" hidden></div>
         <div class="topbar">
-          <button id="nav-btn" class="icon-btn" type="button" title="Folders" aria-label="Folders"></button>
           <div id="tabs" role="tablist"></div>
         </div>
         <div class="main-body">

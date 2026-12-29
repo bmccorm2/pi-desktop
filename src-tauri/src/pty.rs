@@ -1,4 +1,4 @@
-// Integrated terminal: one login shell per pseudo-terminal (desktop only; not exposed over web access).
+// Integrated terminal: one login shell per pseudo-terminal.
 // Events: `pty-output` {id, data}, `pty-exit` {id}.
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
