@@ -1,12 +1,11 @@
-# pi-desktop
+# Pi Desktop (Swift)
 
-A Tauri desktop app (macOS first) for organizing and running pi coding-agent sessions. Each chat tab runs its own `pi --mode rpc` process; the sidebar lists folders and their recent sessions.
-
-## Develop
+Native Mac app for organizing and running [pi](https://github.com/earendil-works/pi) coding-agent sessions. A port of the Tauri app in `~/src/pi-desktop`. Each tab runs its own `pi --mode rpc` process.
 
 ```fish
-bun install
-bun run tauri dev
+scripts/run.sh          # incremental debug build, restart the app
+scripts/build.sh        # release build at "build/Pi Desktop.app"
+swift test
 ```
 
-Tests: `cd src-tauri; and cargo test`
+It shares `~/Library/Application Support/pi-desktop` (open folders, archived threads, AI titles) with the Tauri app, and both can run at the same time.
